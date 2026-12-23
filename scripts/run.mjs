@@ -8,6 +8,7 @@ import {
   buildHoldoutConfig,
   buildLiveCampaignConfig,
   computeCombinedBudgetSummary,
+  extractObservedModels,
   loadTasks,
   loadTemplate,
   recordTasks,
@@ -24,11 +25,12 @@ import {
   MOCK_REPLAY_BIN,
   isDirectRun,
   resolveCoreBins,
+  resolveRuntimeRoot,
   runDirFor
 } from './lib/paths.mjs'
-import { buildDryRunPlan, resolveModelRates } from './lib/pricing.mjs'
+import { buildDryRunPlan, estimateCostUsd, resolveModelRates } from './lib/pricing.mjs'
 import { writeDemoReports } from './lib/progress.mjs'
-import { chmodTreeWritable, computeDbFileCanonicalHash, prepareEnvironment } from './lib/workspace.mjs'
+import { chmodTreeWritable, computeDbFileCanonicalHash, ensureDemoRootMarker, prepareEnvironment } from './lib/workspace.mjs'
 
 const HELP = `dsh-demo (dsh-rsi-demo) 0.2.0
 Interactive Agent Harness RSI demo on MiniShop SQLite.
@@ -38,14 +40,15 @@ Usage:
 
 Commands:
   offline      Zero-cost toolchain verification (simulated model over real SQLite DB)
-  quick        Minimal 12-execution live RSI experiment (2 search / 1 val / 1 holdout, 1 candidate)
-  minimal      Full MiniShop live RSI experiment using built-in L1 proposer (requires dsh)
-  autonomous   Autonomous L2 live RSI experiment using external CLI proposer
+  quick        Minimal 12-execution live RSI experiment (preview by default; pass --live to run)
+  minimal      Full MiniShop live RSI experiment using built-in L1 proposer (preview by default; pass --live)
+  autonomous   Autonomous L2 live RSI experiment using external CLI proposer (preview by default; pass --live)
   report       Show paths and summary of the most recent experiment run
   doctor       Layered readiness check (runtime, provider, auth, proposer, ready)
   reset        Safely remove known demo artifacts (requires .dsh-demo-root marker)
 
 Options:
+  --live                     Explicitly execute paid live commands (quick/minimal/autonomous preview by default)
   --quick                    Use the 12-execution Quick split (supported on offline/minimal/autonomous)
   --dry-run                  Preview stage task counts / reset actions without executing
   --keep-db                  Keep generated SQLite DB during reset
@@ -56,14 +59,14 @@ Options:
   --account                  Use saved DSH account (deepseek-flash)
   --permission-mode <MODE>   DSH permission mode for live recording (default: read-only)
   --repeats <N>              Repeats per task (1-20, default: 1)
-  --max-steps <N>            Max root steps per replay/compare arm
-  --max-rounds <N>           Max proposer rounds
-  --max-candidates <N>       Max candidate evaluations
-  --max-replay-calls <N>     Max orchestrator replay calls
-  --max-total-model-calls <N> Total model-call budget across record + search + val + holdout
-  --max-cost-usd <USD>       Stage-boundary estimated USD cap (requires known model or custom prices)
-  --input-price-per-1m <USD> Custom input price per 1M tokens for --max-cost-usd / --dry-run
-  --output-price-per-1m <USD> Custom output price per 1M tokens for --max-cost-usd / --dry-run
+  --max-steps <N>            Hard max root steps per replay/compare arm
+  --max-rounds <N>           Hard max proposer rounds
+  --max-candidates <N>       Hard max candidate evaluations
+  --max-replay-calls <N>     Hard max orchestrator replay calls
+  --max-total-model-calls <N> Soft/checkpoint model-call guard across record + search + val + holdout
+  --max-cost-usd <USD>       Soft/checkpoint estimated USD cap (checked between tasks and candidates)
+  --input-price-per-1m <USD> Custom input price per 1M tokens for --max-cost-usd / preview
+  --output-price-per-1m <USD> Custom output price per 1M tokens for --max-cost-usd / preview
   --proposer-cmd <CMD>       External optimizer CLI command (autonomous mode)
   --resume                   Resume an existing campaign archive
   --json                     Emit machine-readable JSON output
@@ -78,6 +81,7 @@ function parseArgs(argv) {
     json: false,
     account: false,
     resume: false,
+    live: false,
     quick: cmd === 'quick',
     dryRun: false,
     keepDb: false,
@@ -108,6 +112,7 @@ function parseArgs(argv) {
     if (tok === '--json') opts.json = true
     else if (tok === '--account') opts.account = true
     else if (tok === '--resume') opts.resume = true
+    else if (tok === '--live') opts.live = true
     else if (tok === '--quick') opts.quick = true
     else if (tok === '--dry-run') opts.dryRun = true
     else if (tok === '--keep-db') opts.keepDb = true
@@ -133,6 +138,9 @@ function parseArgs(argv) {
     } else {
       throw new Error(`Unknown option: ${tok}`)
     }
+  }
+  if (opts.dryRun && opts.live) {
+    throw new Error('Cannot combine --dry-run with --live.')
   }
   return opts
 }
@@ -167,6 +175,7 @@ function ensureCostCapValid(opts) {
 }
 
 function formatDryRunText(plan) {
+  const cmdName = plan.quick && plan.mode === 'minimal' ? 'quick' : plan.mode
   const lines = [
     `DSH Agent RSI — Dry Run (${plan.mode.toUpperCase()}${plan.quick ? ' / QUICK' : ''})`,
     `  Optimization level     : ${plan.optimizationLevel}`,
@@ -200,6 +209,15 @@ function formatDryRunText(plan) {
   }
   lines.push('', '  Notes:')
   for (const n of plan.notes) lines.push(`    - ${n}`)
+  if (plan.previewOnly) {
+    lines.push(
+      '',
+      '  Preview only (no paid model calls). Pass --live to execute:',
+      `    Linux/macOS     : npm run ${cmdName} -- --live --account`,
+      `    Windows (PS)    : npm.cmd run ${cmdName} -- --live --account`,
+      `    Cross-platform  : node --disable-warning=ExperimentalWarning scripts/run.mjs ${cmdName} --live --account`
+    )
+  }
   return lines.join('\n')
 }
 
@@ -272,7 +290,8 @@ function summarizeRun({
   archiveDir,
   reportsDir,
   dbIntegrity,
-  budgetSummary
+  budgetSummary,
+  models = null
 }) {
   const holdout = holdoutVerification
     ? {
@@ -313,6 +332,7 @@ function summarizeRun({
     bestCandidateId: state.bestCandidateId ?? null,
     outcome,
     headline: outcome.headline,
+    ...(models && { models }),
     dbIntegrity,
     budgetSummary,
     splits: {
@@ -408,10 +428,12 @@ function verifyFinalDbIntegrity(dbPath, initialSha256) {
 
 async function runOffline(opts) {
   if (opts.dryRun) {
-    const plan = buildPlanFor('offline', opts)
+    const plan = { ...buildPlanFor('offline', opts), previewOnly: true, liveRequested: false }
     console.log(opts.json ? JSON.stringify(plan, null, 2) : formatDryRunText(plan))
     return
   }
+
+  ensureDemoRootMarker(resolveRuntimeRoot())
 
   const bins = resolveCoreBins()
   const tasks = loadTasks({ quick: opts.quick })
@@ -490,7 +512,7 @@ async function runOffline(opts) {
   }
 
   const budgetSummary = computeCombinedBudgetSummary({
-    recordBudget: { arms: 0, modelCalls: 0, usage: {} },
+    recordBudget: { arms: 0, armsWithUsage: 0, armsMissingUsage: 0, modelCalls: 0, usage: {} },
     archiveDir,
     model: null
   })
@@ -507,7 +529,8 @@ async function runOffline(opts) {
     archiveDir,
     reportsDir,
     dbIntegrity,
-    budgetSummary
+    budgetSummary,
+    models: extractObservedModels({ archiveDir, requestedModel: 'minishop-sim-v1' })
   })
   writeDemoReports(summary, {
     mdPath: join(reportsDir, 'demo-summary.md'),
@@ -536,8 +559,13 @@ async function runLive(mode, opts) {
   const effectiveMode = mode === 'quick' ? 'minimal' : mode
   ensureCostCapValid(opts)
 
-  if (opts.dryRun) {
-    const plan = buildPlanFor(effectiveMode, opts)
+  // Safe preview by default: paid live modes only execute when --live is explicitly supplied.
+  if (opts.dryRun || !opts.live) {
+    const plan = {
+      ...buildPlanFor(effectiveMode, opts),
+      previewOnly: true,
+      liveRequested: false
+    }
     console.log(opts.json ? JSON.stringify(plan, null, 2) : formatDryRunText(plan))
     return
   }
@@ -557,6 +585,8 @@ async function runLive(mode, opts) {
     process.exit(1)
   }
 
+  ensureDemoRootMarker(resolveRuntimeRoot())
+
   const bins = resolveCoreBins()
   const tpl = loadTemplate(opts.quick ? 'quick' : effectiveMode)
   const maxSteps = opts.maxSteps ?? tpl.maxSteps ?? 6
@@ -567,6 +597,7 @@ async function runLive(mode, opts) {
   const reportsDir = join(runDir, 'reports')
   const sessionsPath = join(runDir, 'sessions.json')
   const analysisPath = join(runDir, 'search-analysis.json')
+  const proposerUsagePath = join(runDir, 'proposer-usage.jsonl')
   const campaignPath = join(runDir, 'campaign.yaml')
   const holdoutPath = join(runDir, 'holdout.yaml')
 
@@ -581,6 +612,8 @@ async function runLive(mode, opts) {
   const rateOpts = { customInputPer1M: opts.inputPricePer1M, customOutputPer1M: opts.outputPricePer1M }
   const recordBudget = {
     arms: 0,
+    armsWithUsage: 0,
+    armsMissingUsage: 0,
     modelCalls: 0,
     usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 }
   }
@@ -605,6 +638,7 @@ async function runLive(mode, opts) {
     MINISHOP_DB_SHA256: envInfo.db.sha256,
     DSH_DEMO_SESSIONS_FILE: sessionsPath,
     DSH_DEMO_ANALYSIS_FILE: analysisPath,
+    DSH_DEMO_PROPOSER_USAGE_FILE: proposerUsagePath,
     ...(opts.proposerCmd && { DSH_DEMO_PROPOSER_CMD: opts.proposerCmd })
   }
 
@@ -618,11 +652,14 @@ async function runLive(mode, opts) {
 
   let searchRecords
   let validationRecords
+  let holdoutRecords = []
   if (opts.resume && existsSync(join(runDir, 'search-records.json')) && existsSync(join(runDir, 'validation-records.json'))) {
     searchRecords = JSON.parse(readFileSync(join(runDir, 'search-records.json'), 'utf8'))
     validationRecords = JSON.parse(readFileSync(join(runDir, 'validation-records.json'), 'utf8'))
     const restored = rehydrateRecordBudget([...searchRecords, ...validationRecords], maxSteps)
     recordBudget.arms = restored.arms
+    recordBudget.armsWithUsage = restored.armsWithUsage
+    recordBudget.armsMissingUsage = restored.armsMissingUsage
     recordBudget.modelCalls = restored.modelCalls
     recordBudget.usage = restored.usage
   } else {
@@ -631,10 +668,16 @@ async function runLive(mode, opts) {
       project,
       workspaceDir: envInfo.workspaceDir,
       account: opts.account,
+      provider: opts.provider ?? null,
+      model: opts.model ?? null,
+      reasoningEffort: opts.reasoningEffort ?? null,
       permissionMode: opts.permissionMode,
       expectedDbSha256: envInfo.db.sha256,
       maxStepsHint: maxSteps,
       maxTotalModelCalls: opts.maxTotalModelCalls ?? null,
+      maxCostUsd: opts.maxCostUsd ?? null,
+      rateModel: model,
+      rateOpts,
       budgetState: recordBudget,
       env: toolEnv
     }
@@ -653,21 +696,47 @@ async function runLive(mode, opts) {
     logDetail(opts.json, `Detected ${cat} (${count} task(s))`)
   }
 
-  let remainingReplayCallsCap = null
-  if (opts.maxTotalModelCalls !== undefined) {
-    const remainingCalls = opts.maxTotalModelCalls - recordBudget.modelCalls
-    const minReplayCallsForCandidate = tasks.search.length + tasks.validation.length
-    const computedReplayCap = Math.floor(remainingCalls / (2 * repeats * maxSteps))
-    if (computedReplayCap < minReplayCallsForCandidate) {
-      throw new Error(
-        `Budget guard stopped before orchestrator search: recorded ${recordBudget.modelCalls} call(s), leaving ${remainingCalls} call(s) (allows ${computedReplayCap} replay call(s), need >= ${minReplayCallsForCandidate} for 1 candidate). Raise --max-total-model-calls or use --quick.`
-      )
-    }
-    remainingReplayCallsCap = computedReplayCap
+  const computeReplayCap = (usedModelCalls) => {
+    if (opts.maxTotalModelCalls === undefined) return null
+    const remainingCalls = opts.maxTotalModelCalls - usedModelCalls
+    return Math.floor(remainingCalls / (2 * repeats * maxSteps))
   }
 
+  let remainingReplayCallsCap = computeReplayCap(recordBudget.modelCalls)
+  if (remainingReplayCallsCap !== null) {
+    const minReplayCallsForCandidate = tasks.search.length + tasks.validation.length
+    if (remainingReplayCallsCap < minReplayCallsForCandidate) {
+      throw new Error(
+        `Budget guard stopped before orchestrator search: recorded ${recordBudget.modelCalls} call(s), leaving ${opts.maxTotalModelCalls - recordBudget.modelCalls} call(s) (allows ${remainingReplayCallsCap} replay call(s), need >= ${minReplayCallsForCandidate} for 1 candidate). Raise --max-total-model-calls or use --quick.`
+      )
+    }
+  }
+
+  const targetMaxCandidates = opts.maxCandidates ?? tpl.budget?.maxCandidates ?? 2
+  const targetMaxRounds = opts.maxRounds ?? tpl.budget?.maxRounds ?? 2
+  const baseMaxReplayCalls = opts.maxReplayCalls ?? tpl.budget?.maxReplayCalls ?? 30
+  const isAutonomous = effectiveMode === 'autonomous'
+  const hasBudgetGuard = opts.maxTotalModelCalls !== undefined || opts.maxCostUsd !== undefined
+  const stepPerCandidate = hasBudgetGuard
+  // Never silently raise explicit --max-rounds or double external proposer CLI rounds in autonomous mode.
+  const allowOnePerRoundOverride = stepPerCandidate && !isAutonomous && opts.maxRounds === undefined
+  const effectiveMaxRounds = allowOnePerRoundOverride
+    ? Math.max(targetMaxRounds, targetMaxCandidates)
+    : targetMaxRounds
+
   if (opts.resume && existsSync(campaignPath)) {
-    updateCampaignBudget(campaignPath, opts, { remainingReplayCallsCap })
+    const existingCandidates = existsSync(join(archiveDir, 'state.json'))
+      ? (JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8')).budgetUsed?.candidates ?? 0)
+      : 0
+    updateCampaignBudget(
+      campaignPath,
+      {
+        ...opts,
+        maxCandidates: stepPerCandidate ? Math.max(1, existingCandidates) : targetMaxCandidates,
+        maxRounds: effectiveMaxRounds
+      },
+      { remainingReplayCallsCap, baseMaxReplayCalls }
+    )
   } else {
     buildLiveCampaignConfig({
       mode: effectiveMode,
@@ -676,23 +745,40 @@ async function runLive(mode, opts) {
       validationRecords,
       outPath: campaignPath,
       options: opts,
-      remainingReplayCallsCap
+      remainingReplayCallsCap,
+      ...(stepPerCandidate && {
+        maxCandidatesOverride: 1,
+        ...(allowOnePerRoundOverride && {
+          maxProposalsPerRoundOverride: 1,
+          maxRoundsOverride: effectiveMaxRounds
+        })
+      })
     })
   }
 
   logStep(opts.json, 4, 6, 'Proposing & evaluating candidates (Search + Canary + Validation)')
-  spawnJsonTool(bins.orchestrator, ['--json'], {
-    cwd: DEMO_ROOT,
-    input: JSON.stringify({
-      action: 'run',
-      config: campaignPath,
-      archive: archiveDir,
-      ...(opts.resume && { resume: true })
-    }),
-    env: toolEnv
+  const { state, guardTriggered: orchGuardTriggered, guardReason: orchGuardReason } = runBudgetedOrchestratorLoop({
+    orchestratorBin: bins.orchestrator,
+    campaignPath,
+    archiveDir,
+    proposerUsagePath,
+    recordBudget,
+    model,
+    rateOpts,
+    targetMaxCandidates,
+    stepPerCandidate,
+    initialResume: Boolean(opts.resume && existsSync(join(archiveDir, 'state.json'))),
+    maxTotalModelCalls: opts.maxTotalModelCalls ?? null,
+    maxCostUsd: opts.maxCostUsd ?? null,
+    repeats,
+    maxSteps,
+    maxReplayCalls: baseMaxReplayCalls,
+    toolEnv
   })
-
-  const state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
+  if (orchGuardTriggered) {
+    guardTriggered = true
+    guardReason = orchGuardReason
+  }
   if (state.status === 'error') {
     throw new Error(`Orchestrator campaign ended in error (stopReason=${state.stopReason}). Inspect ${join(archiveDir, 'events.jsonl')}.`)
   }
@@ -702,33 +788,47 @@ async function runLive(mode, opts) {
   logStep(opts.json, 5, 6, 'Checking candidate admission')
   if (bestId && bestId !== 'seed') {
     logDetail(opts.json, `Best admitted candidate: ${bestId}`)
-    const midBudget = computeCombinedBudgetSummary({ recordBudget, archiveDir, model, rateOpts })
+    const midBudget = computeCombinedBudgetSummary({ recordBudget, archiveDir, proposerUsagePath, model, rateOpts })
     const holdoutCallsNeed = tasks.holdout.length * (1 + 2 * repeats) * maxSteps
     const archiveModelCalls = midBudget.totalModelCalls - recordBudget.modelCalls
     const holdoutRecordCap = opts.maxTotalModelCalls !== undefined
       ? Math.max(0, opts.maxTotalModelCalls - archiveModelCalls)
       : null
-    if (opts.maxTotalModelCalls !== undefined && midBudget.totalModelCalls + holdoutCallsNeed > opts.maxTotalModelCalls) {
+    if (!guardTriggered && opts.maxTotalModelCalls !== undefined && midBudget.totalModelCalls + holdoutCallsNeed > opts.maxTotalModelCalls) {
       guardTriggered = true
       guardReason = `Skipping Holdout: ${midBudget.totalModelCalls} + up to ${holdoutCallsNeed} exceeds --max-total-model-calls ${opts.maxTotalModelCalls}.`
-    } else if (opts.maxCostUsd !== undefined && midBudget.costKnown && midBudget.estimatedCostUsd >= opts.maxCostUsd) {
+    } else if (!guardTriggered && opts.maxCostUsd !== undefined && midBudget.costKnown && midBudget.estimatedCostUsd >= opts.maxCostUsd) {
       guardTriggered = true
       guardReason = `Skipping Holdout: estimated cost $${midBudget.estimatedCostUsd.toFixed(4)} reached --max-cost-usd $${opts.maxCostUsd}.`
+    } else if (!guardTriggered && opts.maxCostUsd !== undefined && typeof midBudget.knownCostUsd === 'number' && midBudget.knownCostUsd >= opts.maxCostUsd) {
+      guardTriggered = true
+      guardReason = `Skipping Holdout: known partial cost $${midBudget.knownCostUsd.toFixed(4)} already reached --max-cost-usd $${opts.maxCostUsd}.`
     }
 
     logStep(opts.json, 6, 6, 'Holdout verification (Fresh Seed)')
     if (guardTriggered) {
       logDetail(opts.json, guardReason)
     } else {
-      const holdoutRecords = recordTasks({
+      const recordOnlyUsd = recordBudget.armsWithUsage > 0
+        ? (estimateCostUsd(recordBudget.usage, model, rateOpts).usd ?? 0)
+        : 0
+      const priorKnownCostUsd = Math.max(0, (midBudget.knownCostUsd ?? 0) - recordOnlyUsd)
+      holdoutRecords = recordTasks({
         tasks: tasks.holdout,
         project,
         workspaceDir: envInfo.workspaceDir,
         account: opts.account,
+        provider: opts.provider ?? null,
+        model: opts.model ?? null,
+        reasoningEffort: opts.reasoningEffort ?? null,
         permissionMode: opts.permissionMode,
         expectedDbSha256: envInfo.db.sha256,
         maxStepsHint: maxSteps,
         maxTotalModelCalls: holdoutRecordCap,
+        maxCostUsd: opts.maxCostUsd ?? null,
+        rateModel: model,
+        rateOpts,
+        priorKnownCostUsd,
         budgetState: recordBudget,
         env: toolEnv
       })
@@ -763,10 +863,17 @@ async function runLive(mode, opts) {
 
   const dbIntegrity = verifyFinalDbIntegrity(envInfo.db.path, envInfo.db.sha256)
   const budgetSummary = {
-    ...computeCombinedBudgetSummary({ recordBudget, archiveDir, model, rateOpts }),
+    ...computeCombinedBudgetSummary({ recordBudget, archiveDir, proposerUsagePath, model, rateOpts }),
     guardTriggered,
     guardReason
   }
+  const models = extractObservedModels({
+    recordList: [...searchRecords, ...validationRecords, ...holdoutRecords],
+    archiveDir,
+    requestedModel: model,
+    requestedProvider: opts.provider ?? null,
+    account: opts.account
+  })
 
   const summary = summarizeRun({
     mode,
@@ -780,7 +887,8 @@ async function runLive(mode, opts) {
     archiveDir,
     reportsDir,
     dbIntegrity,
-    budgetSummary
+    budgetSummary,
+    models
   })
   writeDemoReports(summary, {
     mdPath: join(reportsDir, 'demo-summary.md'),
@@ -792,14 +900,152 @@ async function runLive(mode, opts) {
     console.log(JSON.stringify(summary, null, 2))
   } else {
     logDetail(false, `Verdict: ${summary.outcome.overall} — ${summary.headline}`)
+    logDetail(false, `Models: record=${models.record ?? 'unknown'}, evaluate=${models.evaluate ?? 'unknown'} (${models.aligned === true ? 'aligned' : models.aligned === false ? 'MISMATCH' : 'unknown'})`)
     logDetail(false, `DB integrity: verified (${dbIntegrity.initialSha256.slice(0, 12)})`)
     logDetail(false, `Report: ${join(reportsDir, 'demo-summary.html')}`)
   }
 }
 
+export function runBudgetedOrchestratorLoop({
+  orchestratorBin,
+  campaignPath,
+  archiveDir,
+  proposerUsagePath = null,
+  recordBudget,
+  model = null,
+  rateOpts = {},
+  targetMaxCandidates = 1,
+  stepPerCandidate = false,
+  initialResume = false,
+  maxTotalModelCalls = null,
+  maxCostUsd = null,
+  repeats = 1,
+  maxSteps = 6,
+  maxReplayCalls = null,
+  toolEnv = {}
+}) {
+  const checkBudget = (phase) => {
+    const mid = computeCombinedBudgetSummary({ recordBudget, archiveDir, proposerUsagePath, model, rateOpts })
+    if (maxTotalModelCalls !== null && mid.totalModelCalls >= maxTotalModelCalls) {
+      return {
+        triggered: true,
+        reason: `Budget guard stopped ${phase}: model calls ${mid.totalModelCalls} >= --max-total-model-calls ${maxTotalModelCalls}.`,
+        mid
+      }
+    }
+    if (maxCostUsd !== null && mid.costKnown && mid.estimatedCostUsd >= maxCostUsd) {
+      return {
+        triggered: true,
+        reason: `Budget guard stopped ${phase}: estimated cost $${mid.estimatedCostUsd.toFixed(4)} >= --max-cost-usd $${maxCostUsd}.`,
+        mid
+      }
+    }
+    if (maxCostUsd !== null && typeof mid.knownCostUsd === 'number' && mid.knownCostUsd >= maxCostUsd) {
+      return {
+        triggered: true,
+        reason: `Budget guard stopped ${phase}: known partial cost $${mid.knownCostUsd.toFixed(4)} >= --max-cost-usd $${maxCostUsd}.`,
+        mid
+      }
+    }
+    return { triggered: false, reason: null, mid }
+  }
+
+  if (!stepPerCandidate) {
+    spawnJsonTool(orchestratorBin, ['--json'], {
+      cwd: DEMO_ROOT,
+      input: JSON.stringify({
+        action: 'run',
+        config: campaignPath,
+        archive: archiveDir,
+        ...(initialResume && { resume: true })
+      }),
+      env: toolEnv
+    })
+    const state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
+    return { state, guardTriggered: false, guardReason: null }
+  }
+
+  let guardTriggered = false
+  let guardReason = null
+  let resume = initialResume
+  let state = (initialResume && existsSync(join(archiveDir, 'state.json')))
+    ? JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
+    : null
+  const terminalReasons = new Set(['converged', 'no_proposals', 'consecutive_errors', 'eval_tampered', 'harness_tampered'])
+  const startCap = (state?.budgetUsed?.candidates ?? 0) + 1
+
+  for (let cap = startCap; cap <= targetMaxCandidates; cap++) {
+    const pre = checkBudget(`before candidate ${cap}/${targetMaxCandidates}`)
+    if (pre.triggered) {
+      guardTriggered = true
+      guardReason = pre.reason
+      break
+    }
+    const prevCandidates = state?.budgetUsed?.candidates ?? (existsSync(join(archiveDir, 'state.json'))
+      ? (JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8')).budgetUsed?.candidates ?? 0)
+      : 0)
+    const remainingReplayCap = maxTotalModelCalls !== null
+      ? Math.floor((maxTotalModelCalls - pre.mid.totalModelCalls) / (2 * repeats * maxSteps))
+      : null
+    if (remainingReplayCap !== null && remainingReplayCap < 1) {
+      guardTriggered = true
+      guardReason = `Budget guard stopped before candidate ${cap}/${targetMaxCandidates}: remaining model call budget cannot cover another replay call.`
+      break
+    }
+    const effectiveReplayCap = remainingReplayCap !== null
+      ? (state?.budgetUsed?.replayCalls ?? 0) + remainingReplayCap
+      : null
+    const updateOpts = {
+      maxCandidates: cap,
+      ...(maxReplayCalls !== null && { maxReplayCalls })
+    }
+    const updatedCfg = updateCampaignBudget(campaignPath, updateOpts, {
+      remainingReplayCallsCap: effectiveReplayCap,
+      baseMaxReplayCalls: maxReplayCalls
+    })
+
+    spawnJsonTool(orchestratorBin, ['--json'], {
+      cwd: DEMO_ROOT,
+      input: JSON.stringify({
+        action: 'run',
+        config: campaignPath,
+        archive: archiveDir,
+        ...(resume && { resume: true })
+      }),
+      env: toolEnv
+    })
+    resume = true
+    state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
+
+    const post = checkBudget(`after candidate ${state.budgetUsed?.candidates ?? cap}/${targetMaxCandidates}`)
+    if (post.triggered) {
+      guardTriggered = true
+      guardReason = post.reason
+      break
+    }
+    if (
+      state.stopReason === 'budget_exhausted' &&
+      effectiveReplayCap !== null &&
+      maxReplayCalls !== null &&
+      (updatedCfg.budget?.maxReplayCalls ?? maxReplayCalls) < maxReplayCalls
+    ) {
+      guardTriggered = true
+      guardReason = `Budget guard stopped before candidate ${cap + 1}/${targetMaxCandidates}: model-call cap tightened maxReplayCalls to ${updatedCfg.budget.maxReplayCalls} (below base ${maxReplayCalls}).`
+      break
+    }
+    if (terminalReasons.has(state.stopReason)) break
+    if ((state.budgetUsed?.candidates ?? 0) <= prevCandidates) break
+  }
+
+  if (!state && existsSync(join(archiveDir, 'state.json'))) {
+    state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
+  }
+  return { state: state ?? { status: 'completed', stopReason: 'budget_exhausted', candidates: [], bestCandidateId: null }, guardTriggered, guardReason }
+}
+
 function runReport(opts) {
   if (!existsSync(LATEST_PATH)) {
-    const msg = 'No experiment report found yet. Run `npm run offline` (or `npm run quick` / `npm run minimal`) first.'
+    const msg = 'No experiment report found yet. Run `npm run offline` (or `npm run quick -- --live`) first.'
     if (opts.json) console.log(JSON.stringify({ error: { message: msg } }))
     else console.error(msg)
     process.exit(1)
@@ -810,12 +1056,17 @@ function runReport(opts) {
     return
   }
   console.log(`DSH Agent RSI Demo — Latest Report (${summary.mode.toUpperCase()}${summary.quick ? ' / QUICK' : ''})`)
-  console.log(`  Verdict  : ${summary.outcome?.overall ?? 'inconclusive'}`)
-  console.log(`  Headline : ${summary.headline}`)
-  console.log(`  Best     : ${summary.bestCandidateId ?? 'none'}`)
-  console.log(`  Holdout  : ${summary.outcome?.holdout ?? (summary.holdout ? summary.holdout.status : 'skipped')}`)
-  console.log(`  DB Hash  : ${summary.dbIntegrity?.verified ? 'verified' : 'unknown'}`)
-  console.log('  Files    :')
+  console.log(`  Verdict    : ${summary.outcome?.overall ?? 'inconclusive'}`)
+  console.log(`  Search     : ${summary.outcome?.search ?? 'inconclusive'}`)
+  if (summary.outcome?.validation) console.log(`  Validation : ${summary.outcome.validation}`)
+  console.log(`  Holdout    : ${summary.outcome?.holdout ?? (summary.holdout ? summary.holdout.status : 'skipped')}`)
+  console.log(`  Headline   : ${summary.headline}`)
+  console.log(`  Best       : ${summary.bestCandidateId ?? 'none'}`)
+  if (summary.models) {
+    console.log(`  Models     : record=${summary.models.record ?? 'unknown'} | eval=${summary.models.evaluate ?? 'unknown'} (${summary.models.aligned === true ? 'aligned' : summary.models.aligned === false ? 'MISMATCH' : 'unknown'})`)
+  }
+  console.log(`  DB Hash    : ${summary.dbIntegrity?.verified ? 'verified' : 'unknown'}`)
+  console.log('  Files      :')
   for (const f of summary.reportFiles ?? []) {
     console.log(`    - ${f}`)
   }

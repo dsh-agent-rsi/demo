@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AGENT_WORKSPACE_DIR, DEMO_ROOT, RUNTIME_ROOT } from '../scripts/lib/paths.mjs'
+import { ensureDemoRootMarker } from '../scripts/lib/workspace.mjs'
 
 function runNode(scriptRel, args = []) {
   return execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', scriptRel, ...args], {
@@ -37,6 +38,7 @@ test('offline end-to-end flow verifies doctor, orchestrator, holdout, reports, w
     assert.equal(doctor.sqlite.available, true)
 
     // Ensure a sibling live run directory survives running offline mode.
+    ensureDemoRootMarker(RUNTIME_ROOT)
     const siblingDir = join(RUNTIME_ROOT, 'runs', 'minimal')
     const siblingMarker = join(siblingDir, 'keep.txt')
     mkdirSync(siblingDir, { recursive: true })
@@ -51,6 +53,8 @@ test('offline end-to-end flow verifies doctor, orchestrator, holdout, reports, w
     assert.equal(summary.outcome.overall, 'improved')
     assert.equal(summary.outcome.holdout, 'improved')
     assert.equal(summary.dbIntegrity.verified, true)
+    assert.ok(summary.models && typeof summary.models === 'object')
+    assert.equal(summary.models.record, 'minishop-sim-v1')
     assert.ok(summary.budgetSummary.totalArms > 0)
 
     // Confirm Canary ran and archived results.
@@ -96,6 +100,9 @@ test('offline end-to-end flow verifies doctor, orchestrator, holdout, reports, w
     assert.equal(quickSummary.quick, true)
     assert.deepEqual(quickSummary.splits, { search: 2, validation: 1, holdout: 1 })
     assert.equal(quickSummary.dbIntegrity.verified, true)
+    assert.equal(quickSummary.outcome.search, 'improved')
+    assert.equal(quickSummary.outcome.validation, 'rejected')
+    assert.equal(quickSummary.outcome.overall, 'maintained')
   } finally {
     rmSync(linkDir, { recursive: true, force: true })
     // Remove test sibling marker so reset cleanly removes the empty .demo root too.

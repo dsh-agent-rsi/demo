@@ -77,6 +77,14 @@ export function classifyComparisonOutcome(baselineMetrics, candidateMetrics, sta
   return 'maintained'
 }
 
+const VERDICT_RANK = Object.freeze({
+  improved: 5,
+  cost_improved: 4,
+  maintained: 3,
+  regressed: 2,
+  inconclusive: 1
+})
+
 export function buildExperimentOutcome(state, holdout = null) {
   const bestId = state?.bestCandidateId
   const candidates = Array.isArray(state?.candidates) ? state.candidates : []
@@ -87,22 +95,61 @@ export function buildExperimentOutcome(state, holdout = null) {
     if (nonSeed.length === 0) {
       return {
         search: 'inconclusive',
+        validation: null,
         holdout: null,
         overall: 'inconclusive',
         headline: 'No candidates were evaluated.'
       }
     }
+    const evaluated = nonSeed.map(c => {
+      const reachedValidation = c.stage === 'validation' || Boolean(c.validation)
+      const searchStageStatus = reachedValidation ? 'admitted' : (c.status ?? null)
+      const searchVerdict = classifyComparisonOutcome(seed?.metrics, c.metrics, searchStageStatus)
+      const validationStatus = c.validation?.status ?? (c.stage === 'validation' ? (c.status ?? null) : null)
+      const passRate = finiteOrNull(c.metrics?.passRate) ?? -1
+      return {
+        cand: c,
+        reachedValidation,
+        searchVerdict,
+        validationStatus,
+        rank: VERDICT_RANK[searchVerdict] ?? 0,
+        passRate
+      }
+    })
+    evaluated.sort((a, b) =>
+      b.rank - a.rank ||
+      b.passRate - a.passRate ||
+      Number(b.reachedValidation) - Number(a.reachedValidation)
+    )
+    const top = evaluated[0]
     const anyRejected = nonSeed.some(c => c.status === 'rejected')
+    const overall = anyRejected ? 'maintained' : 'inconclusive'
+
+    let headline
+    if (top.searchVerdict === 'improved' && top.validationStatus === 'rejected') {
+      headline = `No candidate admitted: "${top.cand.id}" improved on Search (${fmtPct(seed?.metrics)} -> ${fmtPct(top.cand.metrics)}) but was rejected on Validation; baseline maintained.`
+    } else if (top.searchVerdict === 'improved' && top.validationStatus) {
+      headline = `No candidate admitted: "${top.cand.id}" improved on Search (${fmtPct(seed?.metrics)} -> ${fmtPct(top.cand.metrics)}) with Validation status "${top.validationStatus}"; baseline ${overall}.`
+    } else if (top.searchVerdict === 'cost_improved' && top.validationStatus === 'rejected') {
+      headline = `No candidate admitted: "${top.cand.id}" improved cost on Search (${fmtPct(seed?.metrics)} -> ${fmtPct(top.cand.metrics)}) but was rejected on Validation; baseline maintained.`
+    } else if (top.searchVerdict === 'maintained' && top.validationStatus === 'rejected') {
+      headline = `No candidate admitted: "${top.cand.id}" tied on Search (${fmtPct(seed?.metrics)} -> ${fmtPct(top.cand.metrics)}) and was rejected on Validation; baseline maintained.`
+    } else {
+      headline = 'No candidate beat or passed admission gates over baseline (all candidates rejected, inconclusive, or errored).'
+    }
+
     return {
-      search: anyRejected ? 'regressed' : 'inconclusive',
+      search: top.searchVerdict,
+      validation: top.validationStatus,
       holdout: null,
-      overall: anyRejected ? 'maintained' : 'inconclusive',
-      headline: 'No candidate beat or passed admission gates over baseline (all candidates rejected, inconclusive, or errored).'
+      overall,
+      headline
     }
   }
 
   const best = candidates.find(c => c.id === bestId) ?? null
   const searchVerdict = classifyComparisonOutcome(seed?.metrics, best?.metrics, best?.status ?? null)
+  const validationStatus = best?.validation?.status ?? null
   const searchDelta = `${fmtPct(seed?.metrics)} -> ${fmtPct(best?.metrics)}`
 
   if (!holdout) {
@@ -118,6 +165,7 @@ export function buildExperimentOutcome(state, holdout = null) {
             : 'Search evidence was inconclusive; Holdout was not run.'
     return {
       search: searchVerdict,
+      validation: validationStatus,
       holdout: null,
       overall,
       headline: `Admitted "${bestId}" (${searchDelta} on Search) — ${suffix}`
@@ -146,6 +194,7 @@ export function buildExperimentOutcome(state, holdout = null) {
 
   return {
     search: searchVerdict,
+    validation: validationStatus,
     holdout: holdoutVerdict,
     overall: holdoutVerdict,
     headline: `Admitted "${bestId}" (${searchDelta} on Search); ${holdoutPhrase}`

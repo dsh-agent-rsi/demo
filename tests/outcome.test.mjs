@@ -72,3 +72,39 @@ test('buildExperimentOutcome never reports a 66.7% -> 66.7% tie as verified impr
   assert.doesNotMatch(outcome.headline, /verified improvement/i)
   assert.match(outcome.headline, /maintained/i)
 })
+
+test('buildExperimentOutcome reports search improved and validation rejected instead of search regressed', () => {
+  const state = {
+    bestCandidateId: 'seed',
+    candidates: [
+      { id: 'seed', status: 'seed', metrics: { passRate: 0 } },
+      {
+        id: 'candidate-a-schema-first',
+        status: 'rejected',
+        stage: 'validation',
+        metrics: { passRate: 0.5 },
+        validation: { status: 'rejected', metrics: { passRate: 0 } }
+      }
+    ]
+  }
+  const outcome = buildExperimentOutcome(state, null)
+  assert.equal(outcome.search, 'improved')
+  assert.equal(outcome.validation, 'rejected')
+  assert.equal(outcome.holdout, null)
+  assert.equal(outcome.overall, 'maintained')
+  assert.match(outcome.headline, /improved on Search/i)
+  assert.match(outcome.headline, /rejected on Validation/i)
+
+  // Candidate that genuinely regressed on Search (never reached Validation) still reports search: regressed.
+  const regressedState = {
+    bestCandidateId: 'seed',
+    candidates: [
+      { id: 'seed', status: 'seed', metrics: { passRate: 0.5 } },
+      { id: 'bad-cand', status: 'rejected', stage: 'search', metrics: { passRate: 0 } }
+    ]
+  }
+  const regressedOutcome = buildExperimentOutcome(regressedState, null)
+  assert.equal(regressedOutcome.search, 'regressed')
+  assert.equal(regressedOutcome.validation, null)
+  assert.equal(regressedOutcome.overall, 'maintained')
+})

@@ -13,7 +13,7 @@ import {
   TASKS_PATH,
   resolveCoreBins
 } from './paths.mjs'
-import { estimateCostUsd } from './pricing.mjs'
+import { estimateCostUsd, hasBillableUsage } from './pricing.mjs'
 import { spawnBin } from './proc.mjs'
 import { computeDbFileCanonicalHash } from './workspace.mjs'
 
@@ -126,16 +126,24 @@ export function recordTasks({
   project,
   workspaceDir,
   account = false,
+  provider = null,
+  model = null,
+  reasoningEffort = null,
   permissionMode = 'read-only',
   expectedDbSha256 = null,
   maxStepsHint = 6,
   maxTotalModelCalls = null,
+  maxCostUsd = null,
+  rateModel = null,
+  rateOpts = {},
+  priorKnownCostUsd = 0,
   budgetState = null,
   env = {}
 }) {
   const bins = resolveCoreBins()
   const records = []
   const wsDb = join(workspaceDir, 'data', 'minishop.sqlite')
+  const modelForCost = rateModel ?? model ?? (account ? 'deepseek-flash' : null)
 
   for (const task of tasks) {
     if (maxTotalModelCalls !== null && budgetState && budgetState.modelCalls >= maxTotalModelCalls) {
@@ -143,8 +151,19 @@ export function recordTasks({
         `Budget guard stopped before recording "${task.id}": model calls ${budgetState.modelCalls} >= --max-total-model-calls ${maxTotalModelCalls}.`
       )
     }
+    if (maxCostUsd !== null && budgetState) {
+      const hasKnownRecordCost = (budgetState.armsWithUsage ?? 0) > 0
+      const recordEst = hasKnownRecordCost ? estimateCostUsd(budgetState.usage, modelForCost, rateOpts) : null
+      const recordUsd = recordEst?.known ? recordEst.usd : 0
+      const cumulativeKnownUsd = priorKnownCostUsd + recordUsd
+      if ((priorKnownCostUsd > 0 || Boolean(recordEst?.known)) && cumulativeKnownUsd >= maxCostUsd) {
+        throw new Error(
+          `Budget guard stopped before recording "${task.id}": known cumulative cost $${cumulativeKnownUsd.toFixed(4)} >= --max-cost-usd $${maxCostUsd}.`
+        )
+      }
+    }
     resetWorkspaceClean(workspaceDir)
-    const req = {
+    const baseReq = {
       action: 'record',
       project,
       task: task.id,
@@ -153,11 +172,36 @@ export function recordTasks({
       approvalPolicy: 'never',
       ...(account && { account: true })
     }
-    const res = spawnJsonTool(bins.replay, ['--json'], {
-      cwd: workspaceDir,
-      input: JSON.stringify(req),
-      env
-    })
+    const hasOverride = Boolean(provider || model || reasoningEffort)
+    const req = hasOverride
+      ? {
+          ...baseReq,
+          ...(provider && { provider }),
+          ...(model && { model }),
+          ...(reasoningEffort && { reasoningEffort })
+        }
+      : baseReq
+
+    let res
+    let modelOverrideApplied = hasOverride ? true : null
+    try {
+      res = spawnJsonTool(bins.replay, ['--json'], {
+        cwd: workspaceDir,
+        input: JSON.stringify(req),
+        env
+      })
+    } catch (err) {
+      if (hasOverride && /Unsupported option (provider|model|reasoningEffort)/i.test(err.message)) {
+        modelOverrideApplied = false
+        res = spawnJsonTool(bins.replay, ['--json'], {
+          cwd: workspaceDir,
+          input: JSON.stringify(baseReq),
+          env
+        })
+      } else {
+        throw err
+      }
+    }
 
     const workspaceDiff = inspectGitWorkspaceDiff(workspaceDir)
     let dbIntegrityVerified = null
@@ -177,13 +221,20 @@ export function recordTasks({
     const recordedCalls = typeof res.modelCalls === 'number' && Number.isFinite(res.modelCalls)
       ? res.modelCalls
       : (stepEndCount > 0 ? stepEndCount : maxStepsHint)
+    const hasUsage = hasBillableUsage(res.usage)
 
     if (budgetState) {
       budgetState.modelCalls += recordedCalls
       budgetState.arms += 1
-      addUsageTotals(budgetState.usage, res.usage)
+      if (hasUsage) {
+        budgetState.armsWithUsage = (budgetState.armsWithUsage ?? 0) + 1
+        addUsageTotals(budgetState.usage, res.usage)
+      } else {
+        budgetState.armsMissingUsage = (budgetState.armsMissingUsage ?? 0) + 1
+      }
     }
 
+    const observedModel = res.model?.model ?? (modelOverrideApplied === true ? (model ?? (account ? 'deepseek-flash' : null)) : (account ? 'deepseek-flash' : null))
     records.push({
       taskId: task.id,
       split: task.split,
@@ -194,6 +245,9 @@ export function recordTasks({
       workspaceDiff,
       dbIntegrityVerified,
       modelCalls: recordedCalls,
+      hasUsage,
+      model: observedModel,
+      modelOverrideApplied,
       ...(res.usage && { usage: res.usage })
     })
   }
@@ -221,7 +275,10 @@ export function buildLiveCampaignConfig({
   holdoutRecords = null,
   outPath,
   options = {},
-  remainingReplayCallsCap = null
+  remainingReplayCallsCap = null,
+  maxProposalsPerRoundOverride = null,
+  maxRoundsOverride = null,
+  maxCandidatesOverride = null
 }) {
   const tpl = loadTemplate(quick ? 'quick' : mode)
   const baseSystem = readFileSync(BASELINE_SYSTEM_PATH, 'utf8').trim()
@@ -281,7 +338,7 @@ export function buildLiveCampaignConfig({
     tasks: searchRecords.map(makeTaskEntry),
     proposer: {
       command: [process.execPath, proposerScript],
-      maxProposalsPerRound: tpl.proposer?.maxProposalsPerRound ?? 2,
+      maxProposalsPerRound: maxProposalsPerRoundOverride ?? tpl.proposer?.maxProposalsPerRound ?? 2,
       timeoutMs: tpl.proposer?.timeoutMs ?? 60000
     },
     mutation: {
@@ -326,8 +383,8 @@ export function buildLiveCampaignConfig({
     }),
     reports: tpl.reports ?? { enabled: true, formats: ['html', 'md'] },
     budget: {
-      maxRounds: options.maxRounds ?? tpl.budget?.maxRounds ?? 2,
-      maxCandidates: options.maxCandidates ?? tpl.budget?.maxCandidates ?? 2,
+      maxRounds: maxRoundsOverride ?? options.maxRounds ?? tpl.budget?.maxRounds ?? 2,
+      maxCandidates: maxCandidatesOverride ?? options.maxCandidates ?? tpl.budget?.maxCandidates ?? 2,
       maxReplayCalls: effectiveMaxReplayCalls,
       maxConsecutiveErrors: tpl.budget?.maxConsecutiveErrors ?? 2
     }
@@ -365,6 +422,8 @@ export function buildHoldoutConfig({ project, holdoutRecords, outPath, templateM
 export function rehydrateRecordBudget(records, maxStepsHint = 6) {
   const budget = {
     arms: 0,
+    armsWithUsage: 0,
+    armsMissingUsage: 0,
     modelCalls: 0,
     usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 }
   }
@@ -373,16 +432,21 @@ export function rehydrateRecordBudget(records, maxStepsHint = 6) {
     budget.modelCalls += typeof rec?.modelCalls === 'number' && Number.isFinite(rec.modelCalls)
       ? rec.modelCalls
       : maxStepsHint
-    addUsageTotals(budget.usage, rec?.usage)
+    if (hasBillableUsage(rec?.usage)) {
+      budget.armsWithUsage += 1
+      addUsageTotals(budget.usage, rec.usage)
+    } else {
+      budget.armsMissingUsage += 1
+    }
   }
   return budget
 }
 
-export function updateCampaignBudget(campaignPath, options = {}, { remainingReplayCallsCap = null } = {}) {
+export function updateCampaignBudget(campaignPath, options = {}, { remainingReplayCallsCap = null, baseMaxReplayCalls = null } = {}) {
   const cfg = parseYaml(readFileSync(campaignPath, 'utf8'))
-  const existingCap = options.maxReplayCalls ?? cfg.budget?.maxReplayCalls ?? 30
+  const existingCap = options.maxReplayCalls ?? baseMaxReplayCalls ?? cfg.budget?.maxReplayCalls ?? 30
   const effectiveReplayCap = remainingReplayCallsCap !== null
-    ? Math.max(0, Math.min(existingCap, remainingReplayCallsCap))
+    ? Math.max(1, Math.min(existingCap, remainingReplayCallsCap))
     : existingCap
   cfg.budget = {
     ...(cfg.budget ?? {}),
@@ -449,6 +513,8 @@ export function analyzeSearchRecords({ records, dbPath, env = {} }) {
 
 export function tallyArchiveUsage(archiveDir) {
   let arms = 0
+  let armsWithUsage = 0
+  let armsMissingUsage = 0
   let modelCalls = 0
   const usage = {
     inputTokens: 0,
@@ -458,10 +524,10 @@ export function tallyArchiveUsage(archiveDir) {
     reasoningTokens: 0
   }
   const candRoot = join(archiveDir, 'candidates')
-  if (!existsSync(candRoot)) return { arms, modelCalls, usage }
+  if (!existsSync(candRoot)) return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage }
 
   const statePath = join(archiveDir, 'state.json')
-  if (!existsSync(statePath)) return { arms, modelCalls, usage }
+  if (!existsSync(statePath)) return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage }
   const state = JSON.parse(readFileSync(statePath, 'utf8'))
 
   const collectFromReplay = filePath => {
@@ -473,7 +539,12 @@ export function tallyArchiveUsage(archiveDir) {
         if (typeof arm.modelCalls === 'number' && Number.isFinite(arm.modelCalls)) {
           modelCalls += arm.modelCalls
         }
-        addUsageTotals(usage, arm.usage)
+        if (hasBillableUsage(arm.usage)) {
+          armsWithUsage += 1
+          addUsageTotals(usage, arm.usage)
+        } else {
+          armsMissingUsage += 1
+        }
       }
     } catch {
       // Ignore unreadable replay artifact.
@@ -502,7 +573,7 @@ export function tallyArchiveUsage(archiveDir) {
     }
   }
 
-  return { arms, modelCalls, usage }
+  return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage }
 }
 
 function readDirSafe(dir) {
@@ -513,10 +584,151 @@ function readDirSafe(dir) {
   }
 }
 
-export function computeCombinedBudgetSummary({ recordBudget, archiveDir, model, rateOpts = {} }) {
+export function tallyProposerUsage(proposerUsagePath, model = null, rateOpts = {}) {
+  if (!proposerUsagePath || !existsSync(proposerUsagePath)) {
+    return {
+      calls: 0,
+      meteredCalls: 0,
+      unmeteredCalls: 0,
+      usage: null,
+      estimatedCostUsd: 0,
+      knownCostUsd: 0,
+      costKnown: true,
+      note: 'No external proposer calls.'
+    }
+  }
+  const usage = {
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0
+  }
+  let calls = 0
+  let meteredCalls = 0
+  let unmeteredCalls = 0
+  let knownUsd = 0
+  let anyMeteredTokens = false
+
+  const raw = readFileSync(proposerUsagePath, 'utf8')
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    let entry
+    try { entry = JSON.parse(line) } catch { continue }
+    calls += 1
+    if (typeof entry.costUsd === 'number' && Number.isFinite(entry.costUsd) && entry.costUsd >= 0) {
+      meteredCalls += 1
+      knownUsd += entry.costUsd
+    } else if (hasBillableUsage(entry.usage)) {
+      const est = estimateCostUsd(entry.usage, model, rateOpts)
+      if (est.known) {
+        meteredCalls += 1
+        knownUsd += est.usd
+        anyMeteredTokens = true
+        addUsageTotals(usage, entry.usage)
+      } else {
+        unmeteredCalls += 1
+      }
+    } else {
+      unmeteredCalls += 1
+    }
+  }
+
+  if (calls === 0) {
+    return {
+      calls: 0,
+      meteredCalls: 0,
+      unmeteredCalls: 0,
+      usage: null,
+      estimatedCostUsd: 0,
+      knownCostUsd: 0,
+      costKnown: true,
+      note: 'No external proposer calls.'
+    }
+  }
+  const roundedKnown = Number(knownUsd.toFixed(6))
+  const costKnown = unmeteredCalls === 0
+  return {
+    calls,
+    meteredCalls,
+    unmeteredCalls,
+    usage: anyMeteredTokens ? usage : null,
+    estimatedCostUsd: costKnown ? roundedKnown : null,
+    knownCostUsd: meteredCalls > 0 ? roundedKnown : null,
+    costKnown,
+    note: costKnown
+      ? 'All external proposer calls reported usage or cost.'
+      : 'External proposer CLI did not report complete token/USD usage.'
+  }
+}
+
+export function extractObservedModels({ recordList = [], archiveDir = null, requestedModel = null, requestedProvider = null, account = false } = {}) {
+  const recModels = new Set()
+  let overrideApplied = null
+  for (const r of recordList ?? []) {
+    if (r?.model) recModels.add(r.model)
+    if (r?.modelOverrideApplied === false) overrideApplied = false
+    else if (r?.modelOverrideApplied === true && overrideApplied === null) overrideApplied = true
+  }
+
+  const evalModels = new Set()
+  if (archiveDir && existsSync(join(archiveDir, 'state.json'))) {
+    try {
+      const state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
+      const candRoot = join(archiveDir, 'candidates')
+      const scanReplay = filePath => {
+        if (!existsSync(filePath)) return
+        try {
+          const data = JSON.parse(readFileSync(filePath, 'utf8'))
+          for (const arm of data.arms ?? []) {
+            const m = arm?.model?.model ?? arm?.variant?.model ?? null
+            if (typeof m === 'string' && m.trim()) evalModels.add(m.trim())
+          }
+        } catch { /* ignore */ }
+      }
+      for (const c of state.candidates ?? []) {
+        if (c.id === 'seed') continue
+        for (const sub of ['tasks', join('canary', 'tasks'), join('validation', 'tasks')]) {
+          const stageDir = join(candRoot, c.id, sub)
+          if (!existsSync(stageDir)) continue
+          for (const tid of readDirSafe(stageDir)) scanReplay(join(stageDir, tid, 'replay-compare.json'))
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  const fallbackRecordModel = overrideApplied === false
+    ? (account ? 'deepseek-flash' : 'default (override unsupported)')
+    : (requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null)))
+  const recordModel = recModels.size > 0
+    ? [...recModels].join(', ')
+    : fallbackRecordModel
+  const evalModel = evalModels.size > 0
+    ? [...evalModels].join(', ')
+    : (requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null)))
+  const aligned = (recModels.size > 0 && evalModels.size > 0)
+    ? (recModels.size === 1 && evalModels.size === 1 && [...recModels][0] === [...evalModels][0])
+    : (overrideApplied === false ? false : (recordModel && evalModel ? recordModel === evalModel : null))
+
+  return {
+    record: recordModel,
+    evaluate: evalModel,
+    aligned,
+    recordOverrideApplied: overrideApplied
+  }
+}
+
+export function computeCombinedBudgetSummary({ recordBudget, archiveDir, proposerUsagePath = null, model, rateOpts = {} }) {
   const archiveUsage = tallyArchiveUsage(archiveDir)
-  const totalArms = (recordBudget?.arms ?? 0) + archiveUsage.arms
+  const recordArms = recordBudget?.arms ?? 0
+  const recordWithUsage = recordBudget?.armsWithUsage ?? (hasBillableUsage(recordBudget?.usage) && recordArms > 0 ? recordArms : 0)
+  const recordMissingUsage = recordBudget?.armsMissingUsage ?? Math.max(0, recordArms - recordWithUsage)
+
+  const totalArms = recordArms + archiveUsage.arms
+  const armsWithUsage = recordWithUsage + archiveUsage.armsWithUsage
+  const armsMissingUsage = recordMissingUsage + archiveUsage.armsMissingUsage
   const totalModelCalls = (recordBudget?.modelCalls ?? 0) + archiveUsage.modelCalls
+
   const usage = {
     inputTokens: (recordBudget?.usage?.inputTokens ?? 0) + archiveUsage.usage.inputTokens,
     cacheReadTokens: (recordBudget?.usage?.cacheReadTokens ?? 0) + archiveUsage.usage.cacheReadTokens,
@@ -524,13 +736,74 @@ export function computeCombinedBudgetSummary({ recordBudget, archiveDir, model, 
     outputTokens: (recordBudget?.usage?.outputTokens ?? 0) + archiveUsage.usage.outputTokens,
     reasoningTokens: (recordBudget?.usage?.reasoningTokens ?? 0) + archiveUsage.usage.reasoningTokens
   }
-  const cost = estimateCostUsd(usage, model, rateOpts)
+
+  let replayCostKnown = false
+  let replayEstimatedUsd = null
+  let replayKnownUsd = null
+  let rateSource = null
+  if (totalArms === 0) {
+    replayCostKnown = true
+    replayEstimatedUsd = 0
+    replayKnownUsd = 0
+    rateSource = 'no task executions'
+  } else if (armsWithUsage === 0) {
+    const probe = estimateCostUsd(null, model, rateOpts)
+    replayCostKnown = false
+    replayEstimatedUsd = null
+    replayKnownUsd = null
+    rateSource = probe.reason === 'missing_usage'
+      ? `missing token usage (${probe.rateSource})`
+      : probe.rateSource
+  } else {
+    const cost = estimateCostUsd(usage, model, rateOpts)
+    rateSource = cost.rateSource
+    if (cost.known) {
+      replayKnownUsd = cost.usd
+      if (armsMissingUsage === 0) {
+        replayCostKnown = true
+        replayEstimatedUsd = cost.usd
+      } else {
+        replayCostKnown = false
+        replayEstimatedUsd = null
+        rateSource = `partial usage (${armsWithUsage}/${totalArms} arms; ${cost.rateSource})`
+      }
+    }
+  }
+
+  const proposer = tallyProposerUsage(proposerUsagePath, model, rateOpts)
+  const costKnown = replayCostKnown && (proposer.calls === 0 || proposer.costKnown)
+  const hasAnyKnownUsd = typeof replayKnownUsd === 'number' || (proposer.calls > 0 && typeof proposer.knownCostUsd === 'number')
+  const knownCostUsd = hasAnyKnownUsd
+    ? Number(((replayKnownUsd ?? 0) + (proposer.knownCostUsd ?? 0)).toFixed(6))
+    : null
+  const estimatedCostUsd = costKnown
+    ? Number(((replayEstimatedUsd ?? 0) + (proposer.estimatedCostUsd ?? 0)).toFixed(6))
+    : null
+
   return {
     totalArms,
+    armsWithUsage,
+    armsMissingUsage,
+    usageComplete: totalArms === 0 || armsMissingUsage === 0,
     totalModelCalls,
-    usage,
-    estimatedCostUsd: cost.usd,
-    costKnown: cost.known,
-    rateSource: cost.rateSource
+    usage: armsWithUsage > 0 ? usage : null,
+    estimatedCostUsd,
+    knownCostUsd,
+    costKnown,
+    rateSource,
+    replay: {
+      totalArms,
+      armsWithUsage,
+      armsMissingUsage,
+      modelCalls: totalModelCalls,
+      estimatedCostUsd: replayEstimatedUsd,
+      knownCostUsd: replayKnownUsd,
+      costKnown: replayCostKnown
+    },
+    proposer,
+    budgetEnforcement: {
+      hardLimits: ['maxSteps (compare/run)', 'maxRounds', 'maxCandidates', 'maxReplayCalls'],
+      estimatedGuards: ['--max-total-model-calls (checked between tasks/candidates)', '--max-cost-usd (estimated soft guard checked between tasks/candidates)']
+    }
   }
 }

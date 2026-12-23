@@ -48,16 +48,28 @@ export function resolveModelRates(model, { rateTier = 'peak', customInputPer1M, 
   }
 }
 
+export function hasBillableUsage(usage) {
+  return Boolean(
+    usage &&
+    typeof usage === 'object' &&
+    typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) &&
+    typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens)
+  )
+}
+
 export function estimateCostUsd(usage, model, opts = {}) {
   const resolved = resolveModelRates(model, opts)
   if (!resolved.known) {
-    return { known: false, usd: null, rateSource: resolved.source }
+    return { known: false, usd: null, reason: 'unknown_pricing', rateSource: resolved.source }
   }
-  const inputMiss = typeof usage?.inputTokens === 'number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : 0
-  const inputHit = typeof usage?.cacheReadTokens === 'number' && Number.isFinite(usage.cacheReadTokens) ? usage.cacheReadTokens : 0
-  const inputWrite = typeof usage?.cacheWriteTokens === 'number' && Number.isFinite(usage.cacheWriteTokens) ? usage.cacheWriteTokens : 0
-  const output = typeof usage?.outputTokens === 'number' && Number.isFinite(usage.outputTokens) ? usage.outputTokens : 0
-  const reasoning = typeof usage?.reasoningTokens === 'number' && Number.isFinite(usage.reasoningTokens) ? usage.reasoningTokens : 0
+  if (!hasBillableUsage(usage)) {
+    return { known: false, usd: null, reason: 'missing_usage', rateSource: resolved.source }
+  }
+  const inputMiss = usage.inputTokens
+  const inputHit = typeof usage.cacheReadTokens === 'number' && Number.isFinite(usage.cacheReadTokens) ? usage.cacheReadTokens : 0
+  const inputWrite = typeof usage.cacheWriteTokens === 'number' && Number.isFinite(usage.cacheWriteTokens) ? usage.cacheWriteTokens : 0
+  const output = usage.outputTokens
+  const reasoning = typeof usage.reasoningTokens === 'number' && Number.isFinite(usage.reasoningTokens) ? usage.reasoningTokens : 0
 
   // Note: reasoningTokens are kept strictly separate from outputTokens and billed at output rate.
   const totalOut = output + reasoning
@@ -70,6 +82,7 @@ export function estimateCostUsd(usage, model, opts = {}) {
   return {
     known: true,
     usd: Number(usd.toFixed(6)),
+    reason: null,
     rateSource: resolved.source
   }
 }
@@ -182,9 +195,21 @@ export function buildDryRunPlan({
       maxTotalModelCalls,
       maxCostUsd
     },
+    budgetEnforcement: {
+      hardLimits: [
+        'dsh-replay --max-steps (enforced on compare/run branches)',
+        'dsh-orchestrator budget.maxRounds / maxCandidates / maxReplayCalls'
+      ],
+      estimatedGuards: [
+        '--max-total-model-calls (checked before each record task, before/after each candidate, and before Holdout; cannot stop an in-flight call)',
+        '--max-cost-usd (estimated from observed token usage and reference/custom rates; stops subsequent tasks/candidates once reached; fails closed to costKnown=false when usage is missing or external proposer is unmetered)'
+      ]
+    },
     estimatedCost,
     notes: [
       'dsh-replay record does not accept --max-steps; --max-steps is enforced on compare/run branches only.',
+      'Hard execution limits (maxSteps / maxRounds / maxCandidates / maxReplayCalls) are enforced strictly; USD cost guards are estimated/soft checkpoints checked between tasks and candidates.',
+      'External proposer calls in autonomous mode are tracked separately from replay/DSH token usage.',
       'Holdout sessions are recorded lazily only when a non-seed candidate is admitted and budget remains.',
       ...(effectiveCanary > 0 ? [`Canary screening stops failing/regressing candidates after ${effectiveCanary} Search task(s)${canaryReusedInFull ? ' with zero duplicate replays on promotion (repeats === 1)' : ' (separate canary runs because repeats > 1)'}.`] : [])
     ]

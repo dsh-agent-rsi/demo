@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +22,56 @@ export function resolveRuntimeRoot() {
   return process.env.DSH_DEMO_HOME
     ? resolve(process.env.DSH_DEMO_HOME)
     : resolve(DEMO_ROOT, '.demo')
+}
+
+export function isValidDemoRootMarker(rootDir) {
+  const markerPath = join(resolve(rootDir), ROOT_MARKER_FILE)
+  try {
+    const stat = lstatSync(markerPath)
+    if (!stat.isFile()) return false
+    const parsed = JSON.parse(readFileSync(markerPath, 'utf8'))
+    return parsed?.marker === ROOT_MARKER_KIND && parsed?.version === 1
+  } catch {
+    return false
+  }
+}
+
+export function ensureDemoRootMarker(rootDir = resolveRuntimeRoot()) {
+  const absRoot = resolve(rootDir)
+  const markerPath = join(absRoot, ROOT_MARKER_FILE)
+  if (existsSync(absRoot)) {
+    const stat = lstatSync(absRoot)
+    if (!stat.isDirectory()) {
+      throw new Error(`Refusing to initialize "${absRoot}": path exists and is not a directory.`)
+    }
+    if (isValidDemoRootMarker(absRoot)) {
+      return markerPath
+    }
+    if (existsSync(markerPath)) {
+      throw new Error(
+        `Refusing to initialize "${absRoot}": existing ${ROOT_MARKER_FILE} marker is invalid or a symlink. ` +
+        'Verify DSH_DEMO_HOME points to a dedicated directory.'
+      )
+    }
+    if (readdirSync(absRoot).length > 0) {
+      throw new Error(
+        `Refusing to initialize "${absRoot}": directory is non-empty and lacks a valid ${ROOT_MARKER_FILE} marker. ` +
+        'Point DSH_DEMO_HOME to an empty or dedicated directory.'
+      )
+    }
+  } else {
+    mkdirSync(absRoot, { recursive: true })
+  }
+  writeFileSync(
+    markerPath,
+    JSON.stringify({
+      marker: ROOT_MARKER_KIND,
+      version: 1,
+      createdAt: new Date().toISOString()
+    }, null, 2) + '\n',
+    'utf8'
+  )
+  return markerPath
 }
 
 export const RUNTIME_ROOT = resolveRuntimeRoot()

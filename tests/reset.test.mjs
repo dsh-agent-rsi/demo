@@ -67,3 +67,50 @@ test('resetDemo refuses unmarked directories, symlink markers, and preserves unr
     rmSync(symRoot, { recursive: true, force: true })
   }
 })
+
+test('ensureDemoRootMarker and offline run refuse non-empty unmarked DSH_DEMO_HOME directories', () => {
+  const occupied = mkdtempSync(join(tmpdir(), 'dsh-demo-occupied-'))
+  try {
+    const keepFile = join(occupied, 'existing-work.txt')
+    writeFileSync(keepFile, 'do not touch', 'utf8')
+    assert.throws(() => ensureDemoRootMarker(occupied), /non-empty.*lacks a valid \.dsh-demo-root/i)
+    assert.equal(existsSync(join(occupied, '.dsh-demo-root')), false)
+    assert.equal(existsSync(keepFile), true)
+
+    let failed = false
+    try {
+      execFileSync(
+        process.execPath,
+        ['--disable-warning=ExperimentalWarning', 'scripts/run.mjs', 'offline', '--json'],
+        { cwd: DEMO_ROOT, encoding: 'utf8', env: { ...process.env, DSH_DEMO_HOME: occupied } }
+      )
+    } catch {
+      failed = true
+    }
+    assert.equal(failed, true)
+    assert.equal(existsSync(join(occupied, '.dsh-demo-root')), false)
+    assert.equal(existsSync(join(occupied, 'runs')), false)
+    assert.equal(existsSync(keepFile), true)
+  } finally {
+    rmSync(occupied, { recursive: true, force: true })
+  }
+})
+
+test('generate.mjs default output respects DSH_DEMO_HOME and writes .dsh-demo-root marker', () => {
+  const freshHome = mkdtempSync(join(tmpdir(), 'dsh-demo-gen-home-'))
+  try {
+    const out = execFileSync(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', 'datasets/minishop/generate.mjs'],
+      { cwd: DEMO_ROOT, encoding: 'utf8', env: { ...process.env, DSH_DEMO_HOME: freshHome } }
+    )
+    const summary = JSON.parse(out)
+    assert.equal(summary.path, join(freshHome, 'db', 'minishop.sqlite'))
+    assert.equal(existsSync(join(freshHome, '.dsh-demo-root')), true)
+    assert.equal(existsSync(join(freshHome, 'db', 'minishop.sqlite')), true)
+    resetDemo({ dryRun: false, rootDir: freshHome })
+    assert.equal(existsSync(freshHome), false)
+  } finally {
+    rmSync(freshHome, { recursive: true, force: true })
+  }
+})

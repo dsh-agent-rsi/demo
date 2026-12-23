@@ -6,7 +6,6 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
@@ -14,37 +13,16 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DEFAULT_SEED, canonicalDbHash, generateMinishopDb, makeWritableIfExists } from '../../datasets/minishop/generate.mjs'
 import { executeReadonlySql } from '../../harness/tools/readonly-sql.mjs'
-import { AGENT_WORKSPACE_DIR, DB_PATH, READONLY_SQL_SRC, ROOT_MARKER_FILE, ROOT_MARKER_KIND, RUNTIME_ROOT } from './paths.mjs'
+import {
+  AGENT_WORKSPACE_DIR,
+  DB_PATH,
+  READONLY_SQL_SRC,
+  RUNTIME_ROOT,
+  ensureDemoRootMarker,
+  isValidDemoRootMarker
+} from './paths.mjs'
 
-export function ensureDemoRootMarker(rootDir = RUNTIME_ROOT) {
-  const absRoot = resolve(rootDir)
-  mkdirSync(absRoot, { recursive: true })
-  const markerPath = join(absRoot, ROOT_MARKER_FILE)
-  if (!existsSync(markerPath)) {
-    writeFileSync(
-      markerPath,
-      JSON.stringify({
-        marker: ROOT_MARKER_KIND,
-        version: 1,
-        createdAt: new Date().toISOString()
-      }, null, 2) + '\n',
-      'utf8'
-    )
-  }
-  return markerPath
-}
-
-export function isValidDemoRootMarker(rootDir) {
-  const markerPath = join(resolve(rootDir), ROOT_MARKER_FILE)
-  try {
-    const stat = lstatSync(markerPath)
-    if (!stat.isFile()) return false
-    const parsed = JSON.parse(readFileSync(markerPath, 'utf8'))
-    return parsed?.marker === ROOT_MARKER_KIND && parsed?.version === 1
-  } catch {
-    return false
-  }
-}
+export { ensureDemoRootMarker, isValidDemoRootMarker }
 
 export function computeDbFileCanonicalHash(dbPath) {
   const absPath = resolve(dbPath)

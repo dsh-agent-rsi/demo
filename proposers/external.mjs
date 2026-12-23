@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -164,6 +164,49 @@ export function validateExternalOutput(raw, { maxProposals = 2, maxSystemChars =
   }
 }
 
+function normalizeOptionalUsage(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const fields = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens']
+  const out = {}
+  let any = false
+  for (const k of fields) {
+    if (typeof raw[k] === 'number' && Number.isFinite(raw[k]) && raw[k] >= 0) {
+      out[k] = raw[k]
+      any = true
+    } else {
+      out[k] = null
+    }
+  }
+  return any ? out : null
+}
+
+function recordProposerUsage(cmd, payload, durationMs, parsed = null, status = 'ok') {
+  const usageFile = process.env.DSH_DEMO_PROPOSER_USAGE_FILE
+  if (!usageFile || !String(usageFile).trim()) return
+  const firstToken = Array.isArray(cmd) ? String(cmd[0] ?? '') : String(cmd ?? '').trim().split(/\s+/)[0]
+  const usage = normalizeOptionalUsage(parsed?.usage)
+  const costUsd = typeof parsed?.costUsd === 'number' && Number.isFinite(parsed.costUsd) && parsed.costUsd >= 0
+    ? parsed.costUsd
+    : null
+  const hasBillableTokens = Boolean(usage && typeof usage.inputTokens === 'number' && typeof usage.outputTokens === 'number')
+  const entry = {
+    timestamp: new Date().toISOString(),
+    round: payload?.round ?? null,
+    command: firstToken ? basename(firstToken.replace(/^['"]|['"]$/g, '')) : 'unknown',
+    status,
+    durationMs,
+    usage,
+    costUsd,
+    costKnown: costUsd !== null || hasBillableTokens
+  }
+  try {
+    mkdirSync(dirname(usageFile), { recursive: true })
+    appendFileSync(usageFile, JSON.stringify(entry) + '\n', 'utf8')
+  } catch {
+    // Non-fatal: do not break proposer contract if telemetry log cannot be written.
+  }
+}
+
 export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs = 180000 } = {}) {
   const cmd = agentCommand ?? payload?.config?.agentCommand ?? process.env.DSH_DEMO_PROPOSER_CMD
   if (!cmd || (Array.isArray(cmd) && cmd.length === 0) || (typeof cmd === 'string' && !cmd.trim())) {
@@ -185,6 +228,7 @@ export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs =
   delete sanitizedEnv.MINISHOP_DB_SHA256
   delete sanitizedEnv.DSH_DEMO_SESSIONS_FILE
   delete sanitizedEnv.DSH_DEMO_ANALYSIS_FILE
+  delete sanitizedEnv.DSH_DEMO_PROPOSER_USAGE_FILE
 
   const scratchCwd = mkdtempSync(join(tmpdir(), 'dsh-demo-proposer-'))
   const spawnOpts = {
@@ -196,6 +240,7 @@ export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs =
     timeout: timeoutMs,
     windowsHide: true
   }
+  const startedAt = Date.now()
   let res
   try {
     res = Array.isArray(cmd)
@@ -204,19 +249,29 @@ export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs =
   } finally {
     try { rmSync(scratchCwd, { recursive: true, force: true }) } catch { /* best-effort */ }
   }
+  const durationMs = Date.now() - startedAt
 
   if (res.error) {
+    recordProposerUsage(cmd, payload, durationMs, null, 'error')
     if (res.error.code === 'ETIMEDOUT') {
       throw new Error(`External optimizer timed out after ${timeoutMs}ms.`)
     }
     throw new Error(`Failed to execute external optimizer: ${res.error.message}`)
   }
   if (res.status !== 0) {
+    recordProposerUsage(cmd, payload, durationMs, null, 'error')
     const detail = (res.stderr || res.stdout || '').trim().slice(0, 400) || `exit status ${res.status}`
     throw new Error(`External optimizer failed (exit ${res.status}): ${detail}`)
   }
 
-  const parsed = extractJsonObject(res.stdout)
+  let parsed
+  try {
+    parsed = extractJsonObject(res.stdout)
+  } catch (err) {
+    recordProposerUsage(cmd, payload, durationMs, null, 'invalid_json')
+    throw err
+  }
+  recordProposerUsage(cmd, payload, durationMs, parsed, 'ok')
   return validateExternalOutput(parsed, { maxProposals, maxSystemChars })
 }
 

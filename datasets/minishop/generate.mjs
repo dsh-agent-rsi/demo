@@ -390,7 +390,15 @@ const isMain = (() => {
   try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return resolve(process.argv[1]) === fileURLToPath(import.meta.url) }
 })()
 if (isMain) {
-  const opts = parseCliArgs(process.argv.slice(2))
+  const rawArgs = process.argv.slice(2)
+  const hasExplicitOut = rawArgs.includes('--out')
+  const opts = parseCliArgs(rawArgs)
+  if (!hasExplicitOut) {
+    const { ensureDemoRootMarker, resolveRuntimeRoot } = await import('../../scripts/lib/paths.mjs')
+    const root = resolveRuntimeRoot()
+    ensureDemoRootMarker(root)
+    opts.outPath = resolve(root, 'db', 'minishop.sqlite')
+  }
   const summary = generateMinishopDb(opts)
   console.log(JSON.stringify(summary, null, 2))
 }

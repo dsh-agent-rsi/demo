@@ -2,7 +2,9 @@
 
 [简体中文](README.zh-CN.md) · [AGENTS.md](AGENTS.md) · [Changelog](CHANGELOG.md)
 
-The fifth core repository of [`dsh-agent-rsi`](https://github.com/dsh-agent-rsi): a self-contained, cross-platform first-run **Agent Harness Recursive Self-Improvement (RSI)** demo built on a deterministic local **MiniShop SQLite** dataset.
+The fifth core repository of [`dsh-agent-rsi`](https://github.com/dsh-agent-rsi) (an AI-first, agent-native experimental infrastructure for recursive self-improvement — [Design Philosophy](https://dsh-agent-rsi.github.io/introduction/design-philosophy.html) · [Autonomous Researcher Guide](https://dsh-agent-rsi.github.io/agent-integration/autonomous-researcher-guide.html)): a minimal runnable, cross-platform demo built on a deterministic local **MiniShop SQLite** dataset.
+
+> **Scope note**: `demo`'s preset strategies, simulated model, and 12-task MiniShop split exist for teaching, reproducibility, and low-cost verification. They do **not** represent the capability ceiling or final research paradigm of DSH Agent RSI.
 
 Unlike the [static offline demo](https://github.com/dsh-agent-rsi/dsh-agent-rsi.github.io/tree/main/examples/offline-rsi-demo) (which replays pre-recorded JSON fixtures through `eval` and `reader`), this repository wires together all four core tools over JSON v1:
 
@@ -32,6 +34,10 @@ Requires **Node.js >= 22** (built-in `node:sqlite`, zero native C++ build steps)
 
 ## Quick Start
 
+> **Safe preview by default**: `npm run quick`, `npm run minimal`, and `npm run autonomous` **never** call paid models unless you explicitly pass `--live`.
+>
+> **Windows PowerShell tip**: `npm.ps1` can drop forwarded arguments after `--`. On PowerShell, use `npm.cmd run quick -- --live --account` or invoke Node directly (`node --disable-warning=ExperimentalWarning scripts/run.mjs quick --live --account`).
+
 ```bash
 git clone https://github.com/dsh-agent-rsi/demo.git
 cd demo
@@ -43,18 +49,21 @@ npm run doctor
 # 2. Free end-to-end verification (no API key or dsh needed)
 npm run offline
 
-# 3. Preview exact execution counts and estimated cost before spending money
-npm run quick -- --dry-run --account
-npm run minimal -- --dry-run --model deepseek-flash
+# 3. Preview exact execution counts and estimated cost (safe default, 0 paid calls)
+npm run quick
+npm run minimal
+# Windows PowerShell: npm.cmd run quick -- --account
 
-# 4. Lowest-cost live experiment (12 max task executions)
-npm run quick -- --account --max-total-model-calls 60
+# 4. Lowest-cost live experiment (12 max task executions — requires explicit --live)
+npm run quick -- --live --account --max-total-model-calls 60
+# Windows PowerShell:
+# npm.cmd run quick -- --live --account --max-total-model-calls 60
 
-# 5. Full MiniShop live experiment with explicit cost guard
-npm run minimal -- --account --max-cost-usd 0.50
+# 5. Full MiniShop live experiment with explicit soft USD cost guard
+npm run minimal -- --live --account --max-cost-usd 0.50
 
 # 6. Autonomous L2 optimization with an external CLI proposer
-# DSH_DEMO_PROPOSER_CMD="claude -p" npm run autonomous -- --account --max-total-model-calls 300
+# DSH_DEMO_PROPOSER_CMD="claude -p" npm run autonomous -- --live --account --max-total-model-calls 300
 
 # 7. Inspect latest report or safely reset .demo/
 npm run report
@@ -63,7 +72,7 @@ npm run reset
 
 ## Outcome Verdicts (No False "Improvement" on Ties)
 
-Every report separates **admission status** (`admitted`, `rejected`, `inconclusive`, `error`) from the **scientific outcome verdict**:
+Every report separates **admission status** (`admitted`, `rejected`, `inconclusive`, `error`) from the **scientific outcome verdict** (reporting `search`, `validation`, `holdout`, and `overall` separately):
 
 | Verdict | Meaning |
 | --- | --- |
@@ -73,24 +82,28 @@ Every report separates **admission status** (`admitted`, `rejected`, `inconclusi
 | `regressed` | Pass rate dropped or a paired regression occurred |
 | `inconclusive` | Error, incomplete metrics, or unverified holdout |
 
-## Read-Only Isolation & Honest Boundaries
+## Read-Only Isolation, Budgets & Honest Boundaries
 
 - **Permission mode**: Live `dsh-replay record` runs pass `--permission-mode read-only` (configurable via `--permission-mode`).
 - **Multi-layer DB guard**: `harness/tools/readonly-sql.mjs` enforces comment/literal/quoted-identifier SQL validation, write-keyword blocking, `readOnly: true`, and `PRAGMA query_only = ON`.
 - **Workspace & DB integrity**: `evaluators/evaluation.yaml` enforces `readonly-workspace` (`type: diff`, `max_files: 0`, `required: true`). Canonical SHA-256 hashes of MiniShop SQLite are verified after each recorded task, inside `evaluators/sql-result.mjs` (failing with `db_tampered`), and after campaign completion.
-- **External proposer isolation**: `proposers/external.mjs` runs external CLI optimizers in a disposable temporary `cwd`, not the repo root.
+- **External proposer isolation**: `proposers/external.mjs` runs external CLI optimizers in a disposable temporary `cwd`, not the repo root, and logs per-invocation telemetry separately to `proposer-usage.jsonl`.
+- **Hard limits vs. estimated/soft budget guards**:
+  - **Hard execution limits**: `dsh-replay --max-steps` (on `compare`/`run` branches) and `dsh-orchestrator` `budget.maxRounds` / `maxCandidates` / `maxReplayCalls`.
+  - **Estimated/soft guards**: `--max-total-model-calls` and `--max-cost-usd` are checked before each record task, before/after each candidate (stepping `maxCandidates` one at a time), and before Holdout. Missing token usage or unmetered external proposer calls fail closed to `costKnown: false` (`estimatedCostUsd: null`), never `$0`.
 - **Known limits**:
   - `dsh-replay record` does **not** accept `--max-steps`; `--max-steps` is enforced on all `compare` / `run` branches.
+  - Passing `--provider` / `--model` / `--reasoning-effort` forwards overrides to `dsh-replay record` when supported (`replay` > `0.2.1`) and falls back gracefully on `replay@0.2.1` while reporting both `models.record` and `models.evaluate` in the report.
   - Separating `evaluators/` from `.demo/agent-workspace/` reduces accidental leakage, and `freezeEvalSpecs` catches tampering, but full OS-level isolation (preventing a shell agent from reading arbitrary host paths) requires running inside a container/VM.
   - Git does not guarantee restoring POSIX `0o444` read-only file bits across checkouts (which is why DB integrity is verified by canonical content hash after every task).
   - Real LLM runs may show `maintained`, `regressed`, or `inconclusive` outcomes — the harness and grader are reproducible, not guaranteed to evolve.
 
-## Safe `reset` Protection
+## Safe Initialization & `reset` Protection
 
-Runtime directories initialized by `@dsh-agent-rsi/demo` contain a `.dsh-demo-root` marker. `npm run reset` (including when `DSH_DEMO_HOME` is set):
-1. **Refuses** to delete any directory lacking a valid `.dsh-demo-root` marker.
-2. Only removes allowlisted demo entries (`db`, `agent-workspace`, `runs`, `latest.json`, `mock-branches`, `mock-store`, `.dsh-demo-root`).
-3. Preserves unrelated files in the directory.
+Runtime directories initialized by `@dsh-agent-rsi/demo` contain a `.dsh-demo-root` marker. Both initialization (e.g. `DSH_DEMO_HOME`) and `npm run reset`:
+1. **Refuse** any non-empty directory lacking a valid `.dsh-demo-root` marker (or containing an invalid/symlink marker).
+2. On reset, only remove allowlisted demo entries (`db`, `agent-workspace`, `runs`, `latest.json`, `mock-branches`, `mock-store`, `.dsh-demo-root`).
+3. Preserve unrelated files in the directory.
 
 ## Commands
 
@@ -98,10 +111,10 @@ Runtime directories initialized by `@dsh-agent-rsi/demo` contain a `.dsh-demo-ro
 | --- | --- |
 | `npm run doctor` | Layered check: `Runtime`, `Provider`, `Auth` (`not_checked` by default), `Proposer`, `Ready` |
 | `npm run offline` | Free end-to-end RSI verification (real SQLite + real `eval`/`reader`/`orchestrator`) |
-| `npm run quick` | 12-execution live experiment (`2/1/1` split, 1 candidate, 1 round) |
-| `npm run minimal` | Full `6/3/3` live experiment with Canary screening & L1 proposer |
-| `npm run autonomous` | Live experiment with external CLI L2 proposer (`DSH_DEMO_PROPOSER_CMD`) |
-| `npm run report` | Display verdict, DB integrity, and report paths from the latest run |
+| `npm run quick` | Preview 12-execution `quick` plan; add `-- --live` (PowerShell: `npm.cmd run quick -- --live`) to run |
+| `npm run minimal` | Preview full `6/3/3` plan with Canary screening; add `-- --live` to run |
+| `npm run autonomous` | Preview external CLI L2 plan; add `-- --live` (`DSH_DEMO_PROPOSER_CMD`) to run |
+| `npm run report` | Display verdict (`search`/`validation`/`holdout`), models, DB integrity, and report paths |
 | `npm run reset` | Marker-verified safe cleanup of known demo artifacts |
 | `npm test` | Run the full `node:test` suite |
 

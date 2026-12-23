@@ -22,7 +22,7 @@ function fmtRate(metrics, taskCount) {
 }
 
 export function renderSummaryMarkdown(summary) {
-  const outcome = summary.outcome ?? { search: 'inconclusive', holdout: null, overall: 'inconclusive' }
+  const outcome = summary.outcome ?? { search: 'inconclusive', validation: null, holdout: null, overall: 'inconclusive' }
   const lines = [
     `# DSH Agent RSI Demo — ${summary.mode.toUpperCase()}${summary.quick ? ' (QUICK)' : ''} Report`,
     '',
@@ -33,14 +33,21 @@ export function renderSummaryMarkdown(summary) {
     `- **DB integrity**: ${summary.dbIntegrity?.verified ? `verified (\`${summary.dbIntegrity.initialSha256.slice(0, 12)}\`)` : 'NOT VERIFIED'}`,
     `- **Stop reason**: \`${summary.stopReason}\``,
     `- **Best candidate**: \`${summary.bestCandidateId ?? 'none'}\``,
-    `- **Verdict**: \`${outcome.overall}\` (search: \`${outcome.search}\`, holdout: \`${outcome.holdout ?? 'skipped'}\`)`,
-    `- **Outcome**: ${summary.headline}`,
+    `- **Verdict**: \`${outcome.overall}\` (search: \`${outcome.search}\`, validation: \`${outcome.validation ?? '—'}\`, holdout: \`${outcome.holdout ?? 'skipped'}\`)`,
+    `- **Outcome**: ${summary.headline}`
+  ]
+  if (summary.models) {
+    const m = summary.models
+    const alignStr = m.aligned === true ? 'aligned' : m.aligned === false ? 'MISMATCH' : 'unknown'
+    lines.push(`- **Models**: record=\`${m.record ?? 'unknown'}\`, evaluate=\`${m.evaluate ?? 'unknown'}\` (${alignStr})`)
+  }
+  lines.push(
     '',
     '## Candidates',
     '',
     '| Candidate | Status | Stage | Search Pass Rate | Validation Pass Rate | Hypothesis |',
     '| --- | --- | --- | --- | --- | --- |'
-  ]
+  )
 
   for (const c of summary.candidates) {
     const searchStr = fmtRate(c.metrics, summary.splits.search)
@@ -66,16 +73,31 @@ export function renderSummaryMarkdown(summary) {
   if (summary.budgetSummary) {
     const b = summary.budgetSummary
     lines.push('', '## Execution & Budget Summary', '')
-    lines.push(`- **Task executions (arms)**: ${b.totalArms}`)
+    lines.push(`- **Task executions (arms)**: ${b.totalArms} (usage reported: ${b.armsWithUsage ?? 0}/${b.totalArms})`)
     lines.push(`- **Recorded model calls**: ${b.totalModelCalls}`)
     if (b.costKnown && typeof b.estimatedCostUsd === 'number') {
-      lines.push(`- **Estimated cost**: $${b.estimatedCostUsd.toFixed(4)} (${b.rateSource})`)
+      lines.push(`- **Estimated total cost**: $${b.estimatedCostUsd.toFixed(4)} (${b.rateSource})`)
+    } else if (typeof b.knownCostUsd === 'number') {
+      lines.push(`- **Estimated total cost**: unknown/partial (known floor $${b.knownCostUsd.toFixed(4)}, missing usage or unmetered proposer; ${b.rateSource ?? 'unknown rate'})`)
     } else {
-      lines.push(`- **Estimated cost**: N/A (${b.rateSource ?? 'unknown model rate'})`)
+      lines.push(`- **Estimated total cost**: N/A (${b.rateSource ?? 'missing usage or unknown model rate'})`)
+    }
+    if (b.replay) {
+      const rCost = b.replay.costKnown && typeof b.replay.estimatedCostUsd === 'number'
+        ? `$${b.replay.estimatedCostUsd.toFixed(4)}`
+        : (typeof b.replay.knownCostUsd === 'number' ? `partial $${b.replay.knownCostUsd.toFixed(4)} (costKnown=false)` : 'N/A (costKnown=false)')
+      lines.push(`- **Replay / DSH cost**: ${rCost} (${b.replay.armsWithUsage}/${b.replay.totalArms} arms with usage)`)
+    }
+    if (b.proposer) {
+      const pCost = b.proposer.costKnown && typeof b.proposer.estimatedCostUsd === 'number'
+        ? `$${b.proposer.estimatedCostUsd.toFixed(4)}`
+        : (typeof b.proposer.knownCostUsd === 'number' ? `partial $${b.proposer.knownCostUsd.toFixed(4)} (costKnown=false)` : 'N/A (unmetered)')
+      lines.push(`- **Proposer cost**: ${pCost} (${b.proposer.calls} call(s), ${b.proposer.unmeteredCalls ?? 0} unmetered)`)
     }
     if (b.guardTriggered) {
       lines.push(`- **Budget guard**: triggered — ${b.guardReason ?? 'limit reached'}`)
     }
+    lines.push('- **Enforcement distinction**: `maxSteps` / `maxRounds` / `maxCandidates` / `maxReplayCalls` are hard limits; USD caps and `--max-total-model-calls` are soft/estimated checkpoints checked between tasks and candidates.')
   }
 
   if (summary.failureCategories && Object.keys(summary.failureCategories).length > 0) {
@@ -103,7 +125,7 @@ export function renderSummaryMarkdown(summary) {
 }
 
 export function renderSummaryHtml(summary) {
-  const outcome = summary.outcome ?? { search: 'inconclusive', holdout: null, overall: 'inconclusive' }
+  const outcome = summary.outcome ?? { search: 'inconclusive', validation: null, holdout: null, overall: 'inconclusive' }
   const rows = summary.candidates.map(c => {
     const searchStr = fmtRate(c.metrics, summary.splits.search)
     const valStr = c.validation?.metrics ? fmtRate(c.validation.metrics, summary.splits.validation) : '—'
@@ -135,14 +157,24 @@ export function renderSummaryHtml(summary) {
       <p class="muted">${escapeHtml(summary.holdout.reason ?? '')}</p>`
     : '<p class="muted">Holdout verification was skipped (no non-seed candidate admitted or stopped by budget guard).</p>'
 
+  const formatBudgetCost = b => {
+    if (b.costKnown && typeof b.estimatedCostUsd === 'number') return '$' + escapeHtml(b.estimatedCostUsd.toFixed(4))
+    if (typeof b.knownCostUsd === 'number') return `partial $${escapeHtml(b.knownCostUsd.toFixed(4))}`
+    return 'N/A'
+  }
   const budgetHtml = summary.budgetSummary
     ? `<h2>Execution &amp; Budget Summary</h2>
        <div class="grid">
-         <div class="card"><div class="label">Task Executions (Arms)</div><div class="value">${escapeHtml(summary.budgetSummary.totalArms)}</div></div>
-         <div class="card"><div class="label">Recorded Model Calls</div><div class="value">${escapeHtml(summary.budgetSummary.totalModelCalls)}</div></div>
-         <div class="card"><div class="label">Estimated Cost</div><div class="value">${summary.budgetSummary.costKnown && typeof summary.budgetSummary.estimatedCostUsd === 'number' ? '$' + escapeHtml(summary.budgetSummary.estimatedCostUsd.toFixed(4)) : 'N/A'}</div></div>
+         <div class="card"><div class="label">Task Executions (Arms)</div><div class="value">${escapeHtml(summary.budgetSummary.totalArms)}</div><div class="muted">usage: ${escapeHtml(summary.budgetSummary.armsWithUsage ?? 0)}/${escapeHtml(summary.budgetSummary.totalArms)}</div></div>
+         <div class="card"><div class="label">Recorded Model Calls</div><div class="value">${escapeHtml(summary.budgetSummary.totalModelCalls)}</div>${summary.budgetSummary.proposer ? `<div class="muted">proposer: ${escapeHtml(summary.budgetSummary.proposer.calls)} (${escapeHtml(summary.budgetSummary.proposer.unmeteredCalls ?? 0)} unmetered)</div>` : ''}</div>
+         <div class="card"><div class="label">Estimated Total Cost</div><div class="value">${formatBudgetCost(summary.budgetSummary)}</div><div class="muted">costKnown: ${escapeHtml(String(Boolean(summary.budgetSummary.costKnown)))}</div></div>
        </div>
+       <p class="muted">Hard limits: <code>maxSteps</code>, <code>maxRounds</code>, <code>maxCandidates</code>, <code>maxReplayCalls</code>. Estimated/soft guards: <code>--max-total-model-calls</code>, <code>--max-cost-usd</code> (checked between tasks and candidates; proposer cost tracked separately).</p>
        ${summary.budgetSummary.guardTriggered ? `<p class="muted"><strong>Budget guard triggered:</strong> ${escapeHtml(summary.budgetSummary.guardReason ?? 'limit reached')}</p>` : ''}`
+    : ''
+
+  const modelsHtml = summary.models
+    ? ` · Record: <code>${escapeHtml(summary.models.record ?? 'unknown')}</code> · Eval: <code>${escapeHtml(summary.models.evaluate ?? 'unknown')}</code>${summary.models.aligned === false ? ' <strong>(model mismatch)</strong>' : ''}`
     : ''
 
   const failureItems = Object.entries(summary.failureCategories ?? {})
@@ -199,7 +231,7 @@ export function renderSummaryHtml(summary) {
       Generated: ${escapeHtml(summary.finishedAt)} · Seed: <code>${escapeHtml(summary.seed)}</code> ·
       Level: <code>${escapeHtml(summary.optimizationLevel ?? 'L1 (preset selection)')}</code> ·
       Mode: <code>${escapeHtml(summary.mode)}</code>${summary.simulated ? ' (simulated offline model against real SQLite)' : ' (live DSH execution)'} ·
-      ${dbBadge}
+      ${dbBadge}${modelsHtml}
     </div>
   </div>
 

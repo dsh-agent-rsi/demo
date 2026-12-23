@@ -119,3 +119,49 @@ test('external proposer parses fenced JSON, rejects disallowed fields, and fails
     else process.env.DSH_DEMO_PROPOSER_CMD = prevCmd
   }
 })
+
+test('external proposer strips DSH_DEMO_PROPOSER_USAGE_FILE from child env and appends telemetry JSONL', async () => {
+  const { readFileSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'minishop-ext-usage-'))
+  const usageFile = join(dir, 'proposer-usage.jsonl')
+  const prevUsage = process.env.DSH_DEMO_PROPOSER_USAGE_FILE
+  process.env.DSH_DEMO_PROPOSER_USAGE_FILE = usageFile
+  try {
+    const childCheck = [
+      process.execPath,
+      '-e',
+      'const leaked = Boolean(process.env.DSH_DEMO_PROPOSER_USAGE_FILE); process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({ proposals: [{ name: leaked ? "leaked-env" : "clean-env", hypothesis: "Check env isolation", variant: { system: "Use clean env." } }], stop: false })))'
+    ]
+    const out1 = runExternalOptimizer(
+      { round: 1, maxProposals: 1, history: [], parent: { variant: { system: 'base' } } },
+      { agentCommand: childCheck }
+    )
+    assert.equal(out1.proposals[0].name, 'clean-env')
+
+    const meteredChild = [
+      process.execPath,
+      '-e',
+      'process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({ proposals: [{ name: "metered-1", hypothesis: "Emit cost", variant: { system: "Use CTE." } }], stop: false, costUsd: 0.005, usage: { inputTokens: 120, outputTokens: 40 } })))'
+    ]
+    const out2 = runExternalOptimizer(
+      { round: 2, maxProposals: 1, history: [], parent: { variant: { system: 'base' } } },
+      { agentCommand: meteredChild }
+    )
+    assert.equal(out2.proposals[0].name, 'metered-1')
+
+    const lines = readFileSync(usageFile, 'utf8').trim().split('\n').map(l => JSON.parse(l))
+    assert.equal(lines.length, 2)
+    assert.equal(lines[0].round, 1)
+    assert.equal(lines[0].costKnown, false)
+    assert.equal(lines[0].costUsd, null)
+    assert.equal(lines[1].round, 2)
+    assert.equal(lines[1].costKnown, true)
+    assert.equal(lines[1].costUsd, 0.005)
+    assert.equal(lines[1].usage.inputTokens, 120)
+    assert.equal(lines[1].usage.outputTokens, 40)
+  } finally {
+    if (prevUsage === undefined) delete process.env.DSH_DEMO_PROPOSER_USAGE_FILE
+    else process.env.DSH_DEMO_PROPOSER_USAGE_FILE = prevUsage
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
