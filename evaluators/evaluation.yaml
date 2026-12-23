@@ -1,0 +1,34 @@
+version: 1
+task: minishop-sql
+description: Isolated deterministic evaluator for MiniShop SQLite RSI tasks.
+score_from: sql-result
+
+evaluators:
+  - id: completed-status
+    type: metric
+    field: status
+    equals: completed
+    required: true
+    description: Branch must complete cleanly instead of hitting step_limit or incomplete.
+
+  - id: no-tool-errors
+    type: metric
+    field: toolErrors
+    max: 0
+    required: true
+    description: No tool errors may occur during execution.
+
+  - id: sql-result
+    type: external
+    scope: single
+    command: ["node", "--disable-warning=ExperimentalWarning", "sql-result.mjs"]
+    min_score: 1
+    required: true
+    description: Re-executes submitted read-only SQL against MiniShop and compares results to isolated reference answers.
+
+  - id: output-token-budget
+    type: metric
+    field: usage.outputTokens
+    max: 2500
+    required: false
+    description: Advisory budget on outputTokens (reasoningTokens tracked separately).

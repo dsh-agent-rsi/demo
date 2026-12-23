@@ -1,0 +1,103 @@
+{
+  "dataset": "minishop",
+  "version": 1,
+  "seed": 20260401,
+  "tasks": [
+    {
+      "id": "search-top-product",
+      "split": "search",
+      "difficulty": "easy",
+      "ordered": true,
+      "title": "Top-selling product by completed quantity",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, find the single best-selling product by total `quantity` sold in `completed` orders (tie-break by `product_id ASC`). Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `product_id`, `name`, `total_qty`."
+    },
+    {
+      "id": "search-active-catalog",
+      "split": "search",
+      "difficulty": "easy",
+      "ordered": true,
+      "title": "Active product count per category",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, count the number of active products (`active = 1`) in each `category`. Order by `category ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `category`, `active_count`."
+    },
+    {
+      "id": "search-monthly-net-paid",
+      "split": "search",
+      "difficulty": "medium",
+      "ordered": true,
+      "title": "Monthly net collected payment amount",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, compute monthly net collected amount in cents for `completed` orders grouped by `strftime('%Y-%m', order_date)` as `month`. For each order, net collected cents = total `captured` payment `amount_cents` minus total `approved` refund `amount_cents` (aggregate payments and refunds per order before joining so split payments or multiple refunds never double-count). Order by `month ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `month`, `net_paid_cents`."
+    },
+    {
+      "id": "search-low-stock-products",
+      "split": "search",
+      "difficulty": "medium",
+      "ordered": true,
+      "title": "Active products below total reorder point",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, list all active products (`active = 1`) whose total `stock_on_hand` summed across all warehouses is strictly less than their total `reorder_point` summed across all warehouses. Order by `product_id ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `product_id`, `name`, `total_stock`, `total_reorder_point`."
+    },
+    {
+      "id": "search-repeat-purchase-rate",
+      "split": "search",
+      "difficulty": "hard",
+      "ordered": true,
+      "title": "Net customer repeat purchase rate",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, compute a single-row customer repeat purchase summary. An order is qualifying only when `orders.status = 'completed'` AND its net collected amount (`SUM(captured payments) - SUM(approved refunds)`) is strictly greater than 0. Among `eligible_customers` with at least 1 qualifying order, count `repeat_customers` with at least 2 qualifying orders, and compute `repeat_rate = ROUND(1.0 * repeat_customers / eligible_customers, 4)`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `repeat_customers`, `eligible_customers`, `repeat_rate`."
+    },
+    {
+      "id": "search-category-gross-margin",
+      "split": "search",
+      "difficulty": "hard",
+      "ordered": true,
+      "title": "Category revenue and gross margin excluding fully refunded orders",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, compute per product `category` the `net_revenue_cents` (`SUM(oi.quantity * oi.unit_price_cents)`) and `gross_margin_cents` (`SUM(oi.quantity * (oi.unit_price_cents - p.cost_cents))`) across `completed` orders that are NOT fully refunded (i.e. per-order `approved_refund_cents < captured_cents`). Pre-aggregate payments and refunds per order before joining to `order_items`. Order by `category ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `category`, `net_revenue_cents`, `gross_margin_cents`."
+    },
+    {
+      "id": "val-region-customer-count",
+      "split": "validation",
+      "difficulty": "easy",
+      "ordered": true,
+      "title": "Customer count per region",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, count the number of customers in each `region`. Order by `region ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `region`, `customer_count`."
+    },
+    {
+      "id": "val-payment-method-captured",
+      "split": "validation",
+      "difficulty": "medium",
+      "ordered": true,
+      "title": "Captured payment volume by method",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, compute the count (`captured_count`) and total `amount_cents` (`captured_cents`) of `captured` payments grouped by `method`. Order by `method ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `method`, `captured_count`, `captured_cents`."
+    },
+    {
+      "id": "val-top-customers-net-spend",
+      "split": "validation",
+      "difficulty": "hard",
+      "ordered": true,
+      "title": "Top 5 customers by net spend",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, find the top 5 customers by `net_spend_cents` across `completed` orders, where each order's net spend = total `captured` payments minus total `approved` refunds (aggregate payments and refunds per order before joining). Order by `net_spend_cents DESC, customer_id ASC` and limit to 5 rows. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `customer_id`, `name`, `net_spend_cents`."
+    },
+    {
+      "id": "holdout-refund-rate-by-category",
+      "split": "holdout",
+      "difficulty": "medium",
+      "ordered": true,
+      "title": "Refunded completed orders by product category",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, compute for each product `category`: `completed_orders` (count of distinct `completed` orders containing at least one item in that category) and `refunded_orders` (count of those distinct `completed` orders that have at least one `approved` refund). Order by `category ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `category`, `completed_orders`, `refunded_orders`."
+    },
+    {
+      "id": "holdout-warehouse-stock-value",
+      "split": "holdout",
+      "difficulty": "medium",
+      "ordered": true,
+      "title": "Active inventory cost value per warehouse",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, compute for each `warehouse`: `active_skus` (count of `active = 1` products stocked in that warehouse row) and `inventory_cost_cents` (`SUM(i.stock_on_hand * p.cost_cents)` across `active = 1` products). Order by `warehouse ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `warehouse`, `active_skus`, `inventory_cost_cents`."
+    },
+    {
+      "id": "holdout-segment-aov-net",
+      "split": "holdout",
+      "difficulty": "hard",
+      "ordered": true,
+      "title": "Net average order value by customer segment",
+      "prompt": "Using only `node tools/readonly-sql.mjs` against `data/minishop.sqlite`, compute for each customer `segment`: `qualifying_orders` (count of `completed` orders whose net collected amount `captured_cents - approved_refund_cents > 0`) and `avg_net_order_cents` (average net collected cents across those qualifying orders, rounded to 2 decimal places). Aggregate payments and refunds per order first. Order by `segment ASC`. Return a fenced `json` code block containing `{\"sql\": \"...\", \"rows\": [...]}` with exact columns `segment`, `qualifying_orders`, `avg_net_order_cents`."
+    }
+  ]
+}

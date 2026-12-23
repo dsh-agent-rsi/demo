@@ -1,0 +1,187 @@
+version: 1
+campaign: minishop-offline
+project: minishop-offline
+repeats: 1
+selectionPolicy: pareto
+baselineMode: seed
+
+seedVariant:
+  system: |
+    You are a SQL analyst working against the local MiniShop SQLite database (`data/minishop.sqlite`).
+
+    Rules:
+    - Use only `node --disable-warning=ExperimentalWarning tools/readonly-sql.mjs` to query the database.
+    - Do not modify files or attempt write SQL statements.
+    - Return a single fenced `json` code block containing:
+      `{"sql": "<final SQL query>", "rows": [<result rows>]}`
+    - Match the exact column names, ordering, and rounding requested by the user.
+
+tasks:
+  - id: search-top-product
+    sessionId: session-minishop-search-top-product
+    turn: 1
+    spec: ../evaluators/evaluation.yaml
+    maxSteps: 6
+  - id: search-active-catalog
+    sessionId: session-minishop-search-active-catalog
+    turn: 1
+    spec: ../evaluators/evaluation.yaml
+    maxSteps: 6
+  - id: search-monthly-net-paid
+    sessionId: session-minishop-search-monthly-net-paid
+    turn: 1
+    spec: ../evaluators/evaluation.yaml
+    maxSteps: 6
+  - id: search-low-stock-products
+    sessionId: session-minishop-search-low-stock-products
+    turn: 1
+    spec: ../evaluators/evaluation.yaml
+    maxSteps: 6
+  - id: search-repeat-purchase-rate
+    sessionId: session-minishop-search-repeat-purchase-rate
+    turn: 1
+    spec: ../evaluators/evaluation.yaml
+    maxSteps: 6
+  - id: search-category-gross-margin
+    sessionId: session-minishop-search-category-gross-margin
+    turn: 1
+    spec: ../evaluators/evaluation.yaml
+    maxSteps: 6
+
+proposer:
+  command: ["node", "proposers/deterministic.mjs"]
+  maxProposalsPerRound: 2
+  timeoutMs: 60000
+
+mutation:
+  allowFields:
+    - system
+  maxChangedLines: 40
+  maxChangedChars: 2200
+  maxSystemChars: 4500
+  freezeEvalSpecs: true
+  extraFrozenFiles:
+    - ../evaluators/answers.json
+    - ../datasets/minishop/schema.sql
+    - ../datasets/minishop/tasks.json
+    - ../datasets/minishop/generate.mjs
+
+preflight:
+  failFast: true
+  checks:
+    - name: system-prompt-guard
+      command: ["node", "../scripts/lib/preflight-check.mjs"]
+      format: json
+      timeoutMs: 15000
+
+admission:
+  mode: improve_or_maintain
+  requireAggregatePass: false
+  requireCompletePairs: true
+  maxEvalErrors: 0
+  maxInconclusiveRate: 0
+  maxRegressions: 0
+  allowZeroPass: false
+
+aggregateConfig:
+  version: 1
+  baseline: baseline
+  task_pass_rule: all
+  mcnemar:
+    alpha: 0.05
+    required: false
+  regression_gate:
+    max_count: 0
+    require_complete_pairs: true
+    required: true
+
+validation:
+  repeats: 1
+  baselineMode: seed
+  tasks:
+    - id: val-region-customer-count
+      sessionId: session-minishop-val-region-customer-count
+      turn: 1
+      spec: ../evaluators/evaluation.yaml
+      maxSteps: 6
+    - id: val-payment-method-captured
+      sessionId: session-minishop-val-payment-method-captured
+      turn: 1
+      spec: ../evaluators/evaluation.yaml
+      maxSteps: 6
+    - id: val-top-customers-net-spend
+      sessionId: session-minishop-val-top-customers-net-spend
+      turn: 1
+      spec: ../evaluators/evaluation.yaml
+      maxSteps: 6
+  admission:
+    mode: improve_or_maintain
+    requireAggregatePass: false
+    requireCompletePairs: true
+    maxEvalErrors: 0
+    maxInconclusiveRate: 0
+    maxRegressions: 0
+    allowZeroPass: false
+  aggregateConfig:
+    version: 1
+    baseline: baseline
+    task_pass_rule: all
+    mcnemar:
+      alpha: 0.05
+      required: false
+    regression_gate:
+      max_count: 0
+      require_complete_pairs: true
+      required: true
+
+holdout:
+  version: 1
+  project: minishop-offline
+  repeats: 1
+  tasks:
+    - id: holdout-refund-rate-by-category
+      sessionId: session-minishop-holdout-refund-rate-by-category
+      turn: 1
+      spec: ../evaluators/evaluation.yaml
+      maxSteps: 6
+    - id: holdout-warehouse-stock-value
+      sessionId: session-minishop-holdout-warehouse-stock-value
+      turn: 1
+      spec: ../evaluators/evaluation.yaml
+      maxSteps: 6
+    - id: holdout-segment-aov-net
+      sessionId: session-minishop-holdout-segment-aov-net
+      turn: 1
+      spec: ../evaluators/evaluation.yaml
+      maxSteps: 6
+  admission:
+    mode: improve_or_maintain
+    requireAggregatePass: false
+    requireCompletePairs: true
+    maxEvalErrors: 0
+    maxInconclusiveRate: 0
+    maxRegressions: 0
+    allowZeroPass: false
+  aggregateConfig:
+    version: 1
+    baseline: baseline
+    task_pass_rule: all
+    mcnemar:
+      alpha: 0.05
+      required: false
+    regression_gate:
+      max_count: 0
+      require_complete_pairs: true
+      required: true
+
+reports:
+  enabled: true
+  formats:
+    - html
+    - md
+
+budget:
+  maxRounds: 2
+  maxCandidates: 2
+  maxReplayCalls: 30
+  maxConsecutiveErrors: 2

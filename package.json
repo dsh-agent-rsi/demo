@@ -1,0 +1,52 @@
+{
+  "name": "@dsh-agent-rsi/demo",
+  "version": "0.1.0",
+  "description": "Interactive first-run Agent Harness RSI demo on MiniShop SQLite across offline, minimal, and autonomous modes using DSH Replay, Eval, Reader, and Orchestrator.",
+  "type": "module",
+  "bin": {
+    "dsh-demo": "scripts/run.mjs",
+    "dsh-rsi-demo": "scripts/run.mjs"
+  },
+  "files": [
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
+    "campaigns/",
+    "datasets/",
+    "evaluators/",
+    "harness/",
+    "proposers/",
+    "scripts/"
+  ],
+  "dependencies": {
+    "@dsh-agent-rsi/eval": "0.3.0",
+    "@dsh-agent-rsi/orchestrator": "0.3.2",
+    "@dsh-agent-rsi/reader": "0.3.0",
+    "@dsh-agent-rsi/replay": "0.2.1",
+    "yaml": "^2.8.0"
+  },
+  "scripts": {
+    "doctor": "node --disable-warning=ExperimentalWarning scripts/doctor.mjs",
+    "offline": "node --disable-warning=ExperimentalWarning scripts/run.mjs offline",
+    "minimal": "node --disable-warning=ExperimentalWarning scripts/run.mjs minimal",
+    "autonomous": "node --disable-warning=ExperimentalWarning scripts/run.mjs autonomous",
+    "report": "node --disable-warning=ExperimentalWarning scripts/run.mjs report",
+    "reset": "node --disable-warning=ExperimentalWarning scripts/reset.mjs",
+    "generate:db": "node --disable-warning=ExperimentalWarning datasets/minishop/generate.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
+    "test:all": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dsh-agent-rsi/demo.git"
+  }
+}

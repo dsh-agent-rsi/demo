@@ -1,0 +1,65 @@
+# Template defaults for `npm run minimal`.
+# At runtime, scripts/lib/campaign-builder.mjs binds freshly recorded live DSH
+# session IDs (and optional --provider / --model / --account overrides) into a
+# runnable config under .demo/runs/minimal/campaign.yaml.
+version: 1
+campaign: minishop-minimal
+project: minishop-minimal
+repeats: 1
+selectionPolicy: pareto
+baselineMode: seed
+
+proposer:
+  command: ["node", "proposers/deterministic.mjs"]
+  maxProposalsPerRound: 2
+  timeoutMs: 60000
+
+mutation:
+  allowFields:
+    - system
+  maxChangedLines: 40
+  maxChangedChars: 2200
+  maxSystemChars: 4500
+  freezeEvalSpecs: true
+
+preflight:
+  failFast: true
+  checks:
+    - name: system-prompt-guard
+      command: ["node", "../scripts/lib/preflight-check.mjs"]
+      format: json
+      timeoutMs: 15000
+
+admission:
+  mode: improve_or_maintain
+  requireAggregatePass: false
+  requireCompletePairs: true
+  maxEvalErrors: 0
+  maxInconclusiveRate: 0
+  maxRegressions: 0
+  allowZeroPass: false
+
+aggregateConfig:
+  version: 1
+  baseline: baseline
+  task_pass_rule: all
+  mcnemar:
+    alpha: 0.05
+    required: false
+  regression_gate:
+    max_count: 0
+    require_complete_pairs: true
+    required: true
+
+reports:
+  enabled: true
+  formats:
+    - html
+    - md
+
+maxSteps: 6
+budget:
+  maxRounds: 2
+  maxCandidates: 2
+  maxReplayCalls: 30
+  maxConsecutiveErrors: 2
