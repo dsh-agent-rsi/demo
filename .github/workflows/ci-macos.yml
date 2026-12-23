@@ -1,0 +1,55 @@
+name: macOS CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: GitHub-hosted macOS runner label
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15
+          - macos-15-intel
+  schedule:
+    # Run nightly at off-peak UTC so hosted macOS ARM64 capacity constraints
+    # do not block push/PR CI in ci.yml.
+    - cron: '17 7 * * *'
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ inputs.runner || 'macos-latest' }})
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit & integration tests
+        run: npm test
+
+      - name: Check environment doctor
+        run: npm run doctor
+
+      - name: Preview quick and minimal dry-run plans
+        run: |
+          npm run quick -- --dry-run
+          npm run minimal -- --dry-run --model deepseek-flash
+
+      - name: Run offline demo
+        run: npm run offline
+
+      - name: Inspect generated report
+        run: npm run report
+
+      - name: Reset demo workspace
+        run: npm run reset
