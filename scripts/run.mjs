@@ -7,12 +7,16 @@ import {
   analyzeSearchRecords,
   buildHoldoutConfig,
   buildLiveCampaignConfig,
+  computeCombinedBudgetSummary,
   loadTasks,
+  loadTemplate,
   recordTasks,
+  rehydrateRecordBudget,
   saveSessionsManifest,
   spawnJsonTool,
   updateCampaignBudget
 } from './lib/campaign-builder.mjs'
+import { buildExperimentOutcome } from './lib/outcome.mjs'
 import {
   CAMPAIGNS_DIR,
   DEMO_ROOT,
@@ -22,10 +26,11 @@ import {
   resolveCoreBins,
   runDirFor
 } from './lib/paths.mjs'
+import { buildDryRunPlan, resolveModelRates } from './lib/pricing.mjs'
 import { writeDemoReports } from './lib/progress.mjs'
-import { chmodTreeWritable, prepareEnvironment } from './lib/workspace.mjs'
+import { chmodTreeWritable, computeDbFileCanonicalHash, prepareEnvironment } from './lib/workspace.mjs'
 
-const HELP = `dsh-demo (dsh-rsi-demo) 0.1.0
+const HELP = `dsh-demo (dsh-rsi-demo) 0.2.0
 Interactive Agent Harness RSI demo on MiniShop SQLite.
 
 Usage:
@@ -33,49 +38,80 @@ Usage:
 
 Commands:
   offline      Zero-cost toolchain verification (simulated model over real SQLite DB)
-  minimal      Minimal live RSI experiment using built-in proposer (requires dsh)
-  autonomous   Autonomous live RSI experiment using external CLI proposer
+  quick        Minimal 12-execution live RSI experiment (2 search / 1 val / 1 holdout, 1 candidate)
+  minimal      Full MiniShop live RSI experiment using built-in L1 proposer (requires dsh)
+  autonomous   Autonomous L2 live RSI experiment using external CLI proposer
   report       Show paths and summary of the most recent experiment run
-  doctor       Check Node.js, node:sqlite, git, @dsh-agent-rsi CLIs, and optional dsh
-  reset        Safely remove generated .demo/ artifacts
+  doctor       Layered readiness check (runtime, provider, auth, proposer, ready)
+  reset        Safely remove known demo artifacts (requires .dsh-demo-root marker)
 
 Options:
-  --provider <NAME>         Model provider override for live runs
-  --model <NAME>            Model override for live runs
-  --reasoning-effort <LVL>  Reasoning effort override for live runs
-  --account                 Use saved DSH account (deepseek-flash)
-  --repeats <N>             Repeats per task (1-20, default: 1)
-  --max-steps <N>           Max root steps per replay arm
-  --max-rounds <N>          Max proposer rounds
-  --max-candidates <N>      Max candidate evaluations
-  --proposer-cmd <CMD>      External optimizer CLI command (autonomous mode)
-  --resume                  Resume an existing campaign archive
-  --json                    Emit machine-readable JSON summary
-  --help, -h                Show this help text`
+  --quick                    Use the 12-execution Quick split (supported on offline/minimal/autonomous)
+  --dry-run                  Preview stage task counts / reset actions without executing
+  --keep-db                  Keep generated SQLite DB during reset
+  --verify-auth              Run a non-billing dsh CLI probe during doctor
+  --provider <NAME>          Model provider override for live runs
+  --model <NAME>             Model override for live runs (e.g. deepseek-flash)
+  --reasoning-effort <LVL>   Reasoning effort override for live runs
+  --account                  Use saved DSH account (deepseek-flash)
+  --permission-mode <MODE>   DSH permission mode for live recording (default: read-only)
+  --repeats <N>              Repeats per task (1-20, default: 1)
+  --max-steps <N>            Max root steps per replay/compare arm
+  --max-rounds <N>           Max proposer rounds
+  --max-candidates <N>       Max candidate evaluations
+  --max-replay-calls <N>     Max orchestrator replay calls
+  --max-total-model-calls <N> Total model-call budget across record + search + val + holdout
+  --max-cost-usd <USD>       Stage-boundary estimated USD cap (requires known model or custom prices)
+  --input-price-per-1m <USD> Custom input price per 1M tokens for --max-cost-usd / --dry-run
+  --output-price-per-1m <USD> Custom output price per 1M tokens for --max-cost-usd / --dry-run
+  --proposer-cmd <CMD>       External optimizer CLI command (autonomous mode)
+  --resume                   Resume an existing campaign archive
+  --json                     Emit machine-readable JSON output
+  --help, -h                 Show this help text`
 
 function parseArgs(argv) {
   const args = [...argv]
   const rawCmd = args.shift() || 'help'
   const cmd = (rawCmd === '--help' || rawCmd === '-h') ? 'help' : rawCmd
-  const opts = { cmd, json: false, account: false, resume: false }
+  const opts = {
+    cmd,
+    json: false,
+    account: false,
+    resume: false,
+    quick: cmd === 'quick',
+    dryRun: false,
+    keepDb: false,
+    verifyAuth: false,
+    permissionMode: 'read-only'
+  }
   const valueFlags = {
     '--provider': 'provider',
     '--model': 'model',
     '--reasoning-effort': 'reasoningEffort',
+    '--permission-mode': 'permissionMode',
     '--repeats': 'repeats',
     '--max-steps': 'maxSteps',
     '--max-rounds': 'maxRounds',
     '--max-candidates': 'maxCandidates',
     '--max-replay-calls': 'maxReplayCalls',
+    '--max-total-model-calls': 'maxTotalModelCalls',
+    '--max-cost-usd': 'maxCostUsd',
+    '--input-price-per-1m': 'inputPricePer1M',
+    '--output-price-per-1m': 'outputPricePer1M',
     '--proposer-cmd': 'proposerCmd'
   }
-  const intKeys = new Set(['repeats', 'maxSteps', 'maxRounds', 'maxCandidates', 'maxReplayCalls'])
+  const intKeys = new Set(['repeats', 'maxSteps', 'maxRounds', 'maxCandidates', 'maxReplayCalls', 'maxTotalModelCalls'])
+  const floatKeys = new Set(['maxCostUsd', 'inputPricePer1M', 'outputPricePer1M'])
 
   while (args.length) {
     const tok = args.shift()
     if (tok === '--json') opts.json = true
     else if (tok === '--account') opts.account = true
     else if (tok === '--resume') opts.resume = true
+    else if (tok === '--quick') opts.quick = true
+    else if (tok === '--dry-run') opts.dryRun = true
+    else if (tok === '--keep-db') opts.keepDb = true
+    else if (tok === '--verify-auth') opts.verifyAuth = true
     else if (tok === '--help' || tok === '-h') opts.cmd = 'help'
     else if (Object.hasOwn(valueFlags, tok)) {
       if (!args.length) throw new Error(`Missing value for ${tok}`)
@@ -83,7 +119,13 @@ function parseArgs(argv) {
       const raw = args.shift()
       if (intKeys.has(key)) {
         const n = Number(raw)
-        if (!Number.isSafeInteger(n) || n < 1) throw new Error(`Invalid integer for ${tok}: ${raw}`)
+        if (!Number.isSafeInteger(n) || n < 1) throw new Error(`Invalid positive integer for ${tok}: ${raw}`)
+        opts[key] = n
+      } else if (floatKeys.has(key)) {
+        const n = Number(raw)
+        if (!Number.isFinite(n) || n < 0 || (key === 'maxCostUsd' && n === 0)) {
+          throw new Error(`Invalid number for ${tok}: ${raw}`)
+        }
         opts[key] = n
       } else {
         opts[key] = raw
@@ -103,9 +145,92 @@ function logDetail(jsonMode, line) {
   if (!jsonMode) console.log(`  ${line}`)
 }
 
+function effectiveModelName(opts) {
+  if (opts.model) return opts.model
+  if (opts.account) return 'deepseek-flash'
+  return null
+}
+
+function ensureCostCapValid(opts) {
+  if (opts.maxCostUsd === undefined) return
+  const model = effectiveModelName(opts)
+  const resolved = resolveModelRates(model, {
+    customInputPer1M: opts.inputPricePer1M,
+    customOutputPer1M: opts.outputPricePer1M
+  })
+  if (!resolved.known) {
+    throw new Error(
+      `--max-cost-usd requires known model pricing or explicit --input-price-per-1m and --output-price-per-1m. ` +
+      `Current model: ${JSON.stringify(model)}. Pass --model deepseek-flash or --account, or supply custom rates.`
+    )
+  }
+}
+
+function formatDryRunText(plan) {
+  const lines = [
+    `DSH Agent RSI — Dry Run (${plan.mode.toUpperCase()}${plan.quick ? ' / QUICK' : ''})`,
+    `  Optimization level     : ${plan.optimizationLevel}`,
+    `  Canary screening       : ${plan.canaryEnabled ? `enabled (${plan.canaryTaskCount} tasks, zero dup replays when repeats=1)` : 'disabled (Search split <= canary size)'}`,
+    `  Repeats / maxSteps     : ${plan.repeats} / ${plan.maxSteps}`,
+    `  maxCandidates / rounds : ${plan.maxCandidates} / ${plan.maxRounds}`,
+    '',
+    '  Stage task executions (worst case):',
+    `    Search record        : ${plan.stages.recordSearch}`,
+    `    Validation record    : ${plan.stages.recordValidation}`,
+    `    Search A/B compare   : ${plan.stages.searchCompareMaxArms}`,
+    `    Validation A/B       : ${plan.stages.validationCompareMaxArms}`,
+    `    Holdout record       : ${plan.stages.recordHoldout}`,
+    `    Holdout A/B compare  : ${plan.stages.holdoutCompareMaxArms}`,
+    `    TOTAL (min .. max)   : ${plan.minTaskExecutions} .. ${plan.maxTaskExecutions}`,
+    `    Model calls ceiling  : <= ${plan.maxModelCallsUpperBound} (incl. ${plan.proposerCallsMax} proposer call(s))`
+  ]
+  if (plan.estimatedCost.known) {
+    lines.push(
+      `  Est. cost (off-peak)   : $${plan.estimatedCost.offPeakUsdRange[0].toFixed(4)} – $${plan.estimatedCost.offPeakUsdRange[1].toFixed(4)}`,
+      `  Est. cost (peak)       : $${plan.estimatedCost.peakUsdRange[0].toFixed(4)} – $${plan.estimatedCost.peakUsdRange[1].toFixed(4)}`,
+      `  Rate source            : ${plan.estimatedCost.rateSource}`
+    )
+  } else {
+    lines.push(`  Est. cost              : unknown (${plan.estimatedCost.rateSource})`)
+  }
+  if (plan.guards.maxTotalModelCalls || plan.guards.maxCostUsd) {
+    lines.push(
+      `  Active guards          : maxTotalModelCalls=${plan.guards.maxTotalModelCalls ?? 'unset'}, maxCostUsd=${plan.guards.maxCostUsd ?? 'unset'}`
+    )
+  }
+  lines.push('', '  Notes:')
+  for (const n of plan.notes) lines.push(`    - ${n}`)
+  return lines.join('\n')
+}
+
+function buildPlanFor(mode, opts) {
+  const tpl = loadTemplate(opts.quick ? 'quick' : mode)
+  const tasks = loadTasks({ quick: opts.quick })
+  const canarySource = tpl.canary ?? (mode === 'autonomous' ? loadTemplate('autonomous').canary : loadTemplate('minimal').canary)
+  const canaryTaskCount = !opts.quick && Array.isArray(canarySource?.tasks)
+    ? canarySource.tasks.filter(id => tasks.search.some(t => t.id === id)).length
+    : 0
+  return buildDryRunPlan({
+    mode,
+    quick: opts.quick,
+    searchCount: tasks.search.length,
+    validationCount: tasks.validation.length,
+    holdoutCount: tasks.holdout.length,
+    repeats: opts.repeats ?? tpl.repeats ?? 1,
+    maxSteps: opts.maxSteps ?? tpl.maxSteps ?? 6,
+    maxCandidates: opts.maxCandidates ?? tpl.budget?.maxCandidates ?? 2,
+    maxRounds: opts.maxRounds ?? tpl.budget?.maxRounds ?? 2,
+    canaryTaskCount,
+    model: mode === 'offline' ? 'deepseek-flash' : effectiveModelName(opts),
+    maxTotalModelCalls: opts.maxTotalModelCalls ?? null,
+    maxCostUsd: opts.maxCostUsd ?? null,
+    customInputPer1M: opts.inputPricePer1M,
+    customOutputPer1M: opts.outputPricePer1M
+  })
+}
+
 function extractFailureCategoriesFromArchive(archiveDir, searchTasks) {
   const categories = {}
-  // Collect failures from the first non-seed candidate's baseline arm on Search tasks.
   const candDir = join(archiveDir, 'candidates')
   if (!existsSync(candDir)) return categories
   const statePath = join(archiveDir, 'state.json')
@@ -114,10 +239,14 @@ function extractFailureCategoriesFromArchive(archiveDir, searchTasks) {
   const firstCand = state.candidates.find(c => c.id !== 'seed')
   if (!firstCand) return categories
   for (const task of searchTasks) {
-    const p = join(candDir, firstCand.id, 'tasks', task.id, 'eval-compare.json')
-    if (!existsSync(p)) continue
+    const candidates = [
+      join(candDir, firstCand.id, 'tasks', task.id, 'eval-compare.json'),
+      join(candDir, firstCand.id, 'canary', 'tasks', task.id, 'eval-compare.json')
+    ]
+    const hit = candidates.find(existsSync)
+    if (!hit) continue
     try {
-      const data = JSON.parse(readFileSync(p, 'utf8'))
+      const data = JSON.parse(readFileSync(hit, 'utf8'))
       const baseArm = data.arms?.find(a => (a.group ?? a.name) === 'baseline')
       const sqlEv = baseArm?.evaluators?.find(e => e.id === 'sql-result')
       if (sqlEv?.verdict?.status === 'fail') {
@@ -131,30 +260,20 @@ function extractFailureCategoriesFromArchive(archiveDir, searchTasks) {
   return categories
 }
 
-function buildHeadline(state, holdout) {
-  const bestId = state.bestCandidateId
-  if (!bestId || bestId === 'seed') {
-    const nonSeed = state.candidates.filter(c => c.id !== 'seed')
-    if (nonSeed.length === 0) return 'No candidates were evaluated.'
-    return 'No candidate beat the baseline under admission gates (all candidates rejected or inconclusive).'
-  }
-  const seed = state.candidates.find(c => c.id === 'seed')
-  const best = state.candidates.find(c => c.id === bestId)
-  const sp = seed?.metrics?.passRate
-  const bp = best?.metrics?.passRate
-  const delta = (typeof sp === 'number' && typeof bp === 'number')
-    ? ` (${(sp * 100).toFixed(1)}% -> ${(bp * 100).toFixed(1)}% on Search)`
-    : ''
-  if (holdout?.status === 'admitted') {
-    return `Admitted "${bestId}"${delta} and verified improvement on Fresh-Seed Holdout.`
-  }
-  if (holdout) {
-    return `Admitted "${bestId}"${delta}; Holdout verification status: ${holdout.status}.`
-  }
-  return `Admitted "${bestId}"${delta}.`
-}
-
-function summarizeRun({ mode, simulated, seed, tasks, state, holdoutVerification, failureCategories, archiveDir, reportsDir }) {
+function summarizeRun({
+  mode,
+  quick,
+  simulated,
+  seed,
+  tasks,
+  state,
+  holdoutVerification,
+  failureCategories,
+  archiveDir,
+  reportsDir,
+  dbIntegrity,
+  budgetSummary
+}) {
   const holdout = holdoutVerification
     ? {
         status: holdoutVerification.status,
@@ -165,6 +284,8 @@ function summarizeRun({ mode, simulated, seed, tasks, state, holdoutVerification
         reportPath: holdoutVerification.reportPath ?? null
       }
     : (state.holdout ?? null)
+
+  const outcome = buildExperimentOutcome(state, holdout)
 
   const reportFiles = [
     join(reportsDir, 'demo-summary.html'),
@@ -181,12 +302,19 @@ function summarizeRun({ mode, simulated, seed, tasks, state, holdoutVerification
 
   return {
     mode,
+    quick: Boolean(quick),
     simulated,
+    optimizationLevel: mode === 'autonomous'
+      ? 'L2 (dynamic prompt generation via external CLI)'
+      : 'L1 (preset selection & automated evaluation)',
     seed,
     finishedAt: new Date().toISOString(),
     stopReason: state.stopReason ?? 'completed',
     bestCandidateId: state.bestCandidateId ?? null,
-    headline: buildHeadline(state, holdout),
+    outcome,
+    headline: outcome.headline,
+    dbIntegrity,
+    budgetSummary,
     splits: {
       search: tasks.search.length,
       validation: tasks.validation.length,
@@ -208,7 +336,7 @@ function summarizeRun({ mode, simulated, seed, tasks, state, holdoutVerification
   }
 }
 
-function printSummaryProgress({ jsonMode, state, tasks, failureCategories, holdout, reportFiles }) {
+function printSummaryProgress({ jsonMode, state, tasks, failureCategories, holdout, outcome, dbIntegrity, budgetSummary, reportFiles }) {
   if (jsonMode) return
   const seed = state.candidates.find(c => c.id === 'seed')
   const nonSeed = state.candidates.filter(c => c.id !== 'seed')
@@ -236,7 +364,7 @@ function printSummaryProgress({ jsonMode, state, tasks, failureCategories, holdo
     }
   }
 
-  logStep(false, 4, 6, 'Proposing improvements')
+  logStep(false, 4, 6, 'Proposing improvements (L1 presets)')
   if (nonSeed.length === 0) {
     logDetail(false, 'No candidate proposals generated.')
   } else {
@@ -245,28 +373,48 @@ function printSummaryProgress({ jsonMode, state, tasks, failureCategories, holdo
     }
   }
 
-  logStep(false, 5, 6, 'Evaluating candidates')
+  logStep(false, 5, 6, 'Evaluating candidates (with Canary fast-fail when enabled)')
   for (const c of nonSeed) {
     const valNote = c.validation?.metrics ? ` | Val: ${fmtCount(c.validation.metrics, tasks.validation.length)}` : ''
     logDetail(false, `${c.id}: Search ${fmtCount(c.metrics, searchCount)}${valNote} — ${c.status}`)
   }
 
-  logStep(false, 6, 6, 'Holdout verification')
+  logStep(false, 6, 6, 'Holdout verification & integrity check')
   if (holdout) {
     logDetail(false, `Baseline (Fresh Seed): ${fmtCount(holdout.baselineMetrics, holdoutCount)}`)
-    logDetail(false, `Candidate (${holdout.candidateId}): ${fmtCount(holdout.candidateMetrics, holdoutCount)} — ${holdout.status}`)
+    logDetail(false, `Candidate (${holdout.candidateId}): ${fmtCount(holdout.candidateMetrics, holdoutCount)} — ${outcome.holdout}`)
   } else {
-    logDetail(false, 'Skipped (no non-seed candidate admitted).')
+    logDetail(false, 'Skipped (no non-seed candidate admitted or stopped by budget guard).')
   }
-  logDetail(false, `Reports generated:`)
+  logDetail(false, `Verdict: ${outcome.overall} — ${outcome.headline}`)
+  logDetail(false, `DB integrity: ${dbIntegrity.verified ? 'verified' : 'FAILED'} (${dbIntegrity.initialSha256.slice(0, 12)})`)
+  if (budgetSummary) {
+    logDetail(false, `Arms: ${budgetSummary.totalArms} | Model calls: ${budgetSummary.totalModelCalls}`)
+  }
+  logDetail(false, 'Reports generated:')
   for (const f of reportFiles.slice(0, 3)) {
     logDetail(false, `  - ${f}`)
   }
 }
 
+function verifyFinalDbIntegrity(dbPath, initialSha256) {
+  const finalSha256 = computeDbFileCanonicalHash(dbPath)
+  const verified = finalSha256 === initialSha256
+  if (!verified) {
+    throw new Error(`MiniShop DB integrity check failed after run (expected ${initialSha256.slice(0, 12)}, got ${finalSha256.slice(0, 12)}).`)
+  }
+  return { verified, initialSha256, finalSha256 }
+}
+
 async function runOffline(opts) {
+  if (opts.dryRun) {
+    const plan = buildPlanFor('offline', opts)
+    console.log(opts.json ? JSON.stringify(plan, null, 2) : formatDryRunText(plan))
+    return
+  }
+
   const bins = resolveCoreBins()
-  const tasks = loadTasks()
+  const tasks = loadTasks({ quick: opts.quick })
   const runDir = runDirFor('offline')
   const archiveDir = join(runDir, 'archive')
   const reportsDir = join(runDir, 'reports')
@@ -277,7 +425,9 @@ async function runOffline(opts) {
   }
   mkdirSync(reportsDir, { recursive: true })
 
-  if (!opts.json) console.log('DSH Agent RSI — Offline Experiment (simulated model, real SQLite DB)')
+  if (!opts.json) {
+    console.log(`DSH Agent RSI — Offline Experiment${opts.quick ? ' (QUICK)' : ''} (simulated model, real SQLite DB)`)
+  }
   logStep(opts.json, 1, 6, 'Preparing environment')
   const envInfo = prepareEnvironment({ seed: tasks.seed })
   logDetail(opts.json, `SQLite database generated (seed=${envInfo.db.seed}, sha256=${envInfo.db.sha256.slice(0, 12)})`)
@@ -288,10 +438,25 @@ async function runOffline(opts) {
     DSH_REPLAY_BIN: MOCK_REPLAY_BIN,
     DSH_EVAL_BIN: bins.eval,
     DSH_READER_BIN: bins.reader,
-    MINISHOP_DB: envInfo.db.path
+    MINISHOP_DB: envInfo.db.path,
+    MINISHOP_DB_SHA256: envInfo.db.sha256
   }
 
-  const campaignPath = join(CAMPAIGNS_DIR, 'offline.yaml')
+  let campaignPath = join(CAMPAIGNS_DIR, 'offline.yaml')
+  if (opts.quick) {
+    campaignPath = join(runDir, 'campaign.yaml')
+    const synthRec = t => ({ taskId: t.id, sessionId: `session-minishop-${t.id}` })
+    buildLiveCampaignConfig({
+      mode: 'offline',
+      quick: true,
+      searchRecords: tasks.search.map(synthRec),
+      validationRecords: tasks.validation.map(synthRec),
+      holdoutRecords: tasks.holdout.map(synthRec),
+      outPath: campaignPath,
+      options: opts
+    })
+  }
+
   spawnJsonTool(bins.orchestrator, ['--json'], {
     cwd: DEMO_ROOT,
     input: JSON.stringify({
@@ -307,6 +472,7 @@ async function runOffline(opts) {
   if (state.status === 'error') {
     throw new Error(`Orchestrator campaign ended in error (stopReason=${state.stopReason}). Inspect ${join(archiveDir, 'events.jsonl')}.`)
   }
+  const dbIntegrity = verifyFinalDbIntegrity(envInfo.db.path, envInfo.db.sha256)
   const failureCategories = extractFailureCategoriesFromArchive(archiveDir, tasks.search)
   writeFileSync(analysisPath, JSON.stringify({
     split: 'search',
@@ -323,8 +489,15 @@ async function runOffline(opts) {
     }
   }
 
+  const budgetSummary = computeCombinedBudgetSummary({
+    recordBudget: { arms: 0, modelCalls: 0, usage: {} },
+    archiveDir,
+    model: null
+  })
+
   const summary = summarizeRun({
     mode: 'offline',
+    quick: opts.quick,
     simulated: true,
     seed: tasks.seed,
     tasks,
@@ -332,7 +505,9 @@ async function runOffline(opts) {
     holdoutVerification,
     failureCategories,
     archiveDir,
-    reportsDir
+    reportsDir,
+    dbIntegrity,
+    budgetSummary
   })
   writeDemoReports(summary, {
     mdPath: join(reportsDir, 'demo-summary.md'),
@@ -349,20 +524,33 @@ async function runOffline(opts) {
       tasks,
       failureCategories,
       holdout: summary.holdout,
+      outcome: summary.outcome,
+      dbIntegrity,
+      budgetSummary,
       reportFiles: summary.reportFiles
     })
   }
 }
 
 async function runLive(mode, opts) {
+  const effectiveMode = mode === 'quick' ? 'minimal' : mode
+  ensureCostCapValid(opts)
+
+  if (opts.dryRun) {
+    const plan = buildPlanFor(effectiveMode, opts)
+    console.log(opts.json ? JSON.stringify(plan, null, 2) : formatDryRunText(plan))
+    return
+  }
+
   const doctor = await runDoctor()
-  if (!doctor.readiness.minimal) {
+  const modeStatus = doctor.modes[effectiveMode]
+  if (!modeStatus?.runtimeAvailable) {
     const err = `Live mode "${mode}" requires Node.js >= 22, Git, @dsh-agent-rsi CLIs, and DeepSeek Harness (\`dsh\`). Run \`npm run doctor\` for details, or start with \`npm run offline\`.`
     if (opts.json) console.log(JSON.stringify({ error: { message: err } }))
     else console.error(err)
     process.exit(1)
   }
-  if (mode === 'autonomous' && !opts.proposerCmd && !process.env.DSH_DEMO_PROPOSER_CMD) {
+  if (effectiveMode === 'autonomous' && !opts.proposerCmd && !process.env.DSH_DEMO_PROPOSER_CMD) {
     const err = 'Autonomous mode requires an external optimizer command via `--proposer-cmd "<cmd>"` or `DSH_DEMO_PROPOSER_CMD`.'
     if (opts.json) console.log(JSON.stringify({ error: { message: err } }))
     else console.error(err)
@@ -370,7 +558,10 @@ async function runLive(mode, opts) {
   }
 
   const bins = resolveCoreBins()
-  const tasks = loadTasks()
+  const tpl = loadTemplate(opts.quick ? 'quick' : effectiveMode)
+  const maxSteps = opts.maxSteps ?? tpl.maxSteps ?? 6
+  const repeats = opts.repeats ?? tpl.repeats ?? 1
+  const tasks = loadTasks({ quick: opts.quick })
   const runDir = runDirFor(mode)
   const archiveDir = join(runDir, 'archive')
   const reportsDir = join(runDir, 'reports')
@@ -378,19 +569,32 @@ async function runLive(mode, opts) {
   const analysisPath = join(runDir, 'search-analysis.json')
   const campaignPath = join(runDir, 'campaign.yaml')
   const holdoutPath = join(runDir, 'holdout.yaml')
+
   if (!opts.resume && existsSync(runDir)) {
     chmodTreeWritable(runDir)
     rmSync(runDir, { recursive: true, force: true })
   }
   mkdirSync(reportsDir, { recursive: true })
 
-  const project = `minishop-${mode}`
+  const project = opts.quick ? `minishop-${effectiveMode}-quick` : `minishop-${effectiveMode}`
+  const model = effectiveModelName(opts)
+  const rateOpts = { customInputPer1M: opts.inputPricePer1M, customOutputPer1M: opts.outputPricePer1M }
+  const recordBudget = {
+    arms: 0,
+    modelCalls: 0,
+    usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 }
+  }
+  let guardTriggered = false
+  let guardReason = null
+
   if (!opts.json) {
-    console.log(`DSH Agent RSI — ${mode === 'minimal' ? 'Minimal' : 'Autonomous'} Experiment (live DSH execution)`)
+    const title = mode === 'quick' ? 'Quick' : mode === 'minimal' ? 'Minimal' : 'Autonomous'
+    console.log(`DSH Agent RSI — ${title} Experiment${opts.quick && mode !== 'quick' ? ' (QUICK)' : ''} (live DSH execution)`)
   }
   logStep(opts.json, 1, 6, 'Preparing environment')
   const envInfo = prepareEnvironment({ seed: tasks.seed })
   logDetail(opts.json, `SQLite database generated (seed=${envInfo.db.seed}, read-only verified)`)
+  logDetail(opts.json, `Permission mode for record: ${opts.permissionMode} (note: dsh-replay record ignores --max-steps)`)
   logDetail(opts.json, `${tasks.all.length} tasks loaded (${tasks.search.length} search / ${tasks.validation.length} validation / ${tasks.holdout.length} holdout)`)
 
   const toolEnv = {
@@ -398,9 +602,18 @@ async function runLive(mode, opts) {
     DSH_EVAL_BIN: bins.eval,
     DSH_READER_BIN: bins.reader,
     MINISHOP_DB: envInfo.db.path,
+    MINISHOP_DB_SHA256: envInfo.db.sha256,
     DSH_DEMO_SESSIONS_FILE: sessionsPath,
     DSH_DEMO_ANALYSIS_FILE: analysisPath,
     ...(opts.proposerCmd && { DSH_DEMO_PROPOSER_CMD: opts.proposerCmd })
+  }
+
+  const minCallsForRecordAndOneCandidate =
+    (tasks.search.length + tasks.validation.length) * (1 + 2 * repeats) * 1
+  if (!opts.resume && opts.maxTotalModelCalls !== undefined && opts.maxTotalModelCalls < minCallsForRecordAndOneCandidate) {
+    throw new Error(
+      `--max-total-model-calls ${opts.maxTotalModelCalls} is too small to record baseline + evaluate 1 candidate (need at least ~${minCallsForRecordAndOneCandidate} calls). Try \`--quick\` or raise the limit.`
+    )
   }
 
   let searchRecords
@@ -408,10 +621,25 @@ async function runLive(mode, opts) {
   if (opts.resume && existsSync(join(runDir, 'search-records.json')) && existsSync(join(runDir, 'validation-records.json'))) {
     searchRecords = JSON.parse(readFileSync(join(runDir, 'search-records.json'), 'utf8'))
     validationRecords = JSON.parse(readFileSync(join(runDir, 'validation-records.json'), 'utf8'))
+    const restored = rehydrateRecordBudget([...searchRecords, ...validationRecords], maxSteps)
+    recordBudget.arms = restored.arms
+    recordBudget.modelCalls = restored.modelCalls
+    recordBudget.usage = restored.usage
   } else {
     logStep(opts.json, 2, 6, 'Recording baseline (Search + Validation)')
-    searchRecords = recordTasks({ tasks: tasks.search, project, workspaceDir: envInfo.workspaceDir, account: opts.account, env: toolEnv })
-    validationRecords = recordTasks({ tasks: tasks.validation, project, workspaceDir: envInfo.workspaceDir, account: opts.account, env: toolEnv })
+    const recOpts = {
+      project,
+      workspaceDir: envInfo.workspaceDir,
+      account: opts.account,
+      permissionMode: opts.permissionMode,
+      expectedDbSha256: envInfo.db.sha256,
+      maxStepsHint: maxSteps,
+      maxTotalModelCalls: opts.maxTotalModelCalls ?? null,
+      budgetState: recordBudget,
+      env: toolEnv
+    }
+    searchRecords = recordTasks({ tasks: tasks.search, ...recOpts })
+    validationRecords = recordTasks({ tasks: tasks.validation, ...recOpts })
     writeFileSync(join(runDir, 'search-records.json'), JSON.stringify(searchRecords, null, 2) + '\n', 'utf8')
     writeFileSync(join(runDir, 'validation-records.json'), JSON.stringify(validationRecords, null, 2) + '\n', 'utf8')
     saveSessionsManifest(sessionsPath, [...searchRecords, ...validationRecords])
@@ -425,19 +653,34 @@ async function runLive(mode, opts) {
     logDetail(opts.json, `Detected ${cat} (${count} task(s))`)
   }
 
+  let remainingReplayCallsCap = null
+  if (opts.maxTotalModelCalls !== undefined) {
+    const remainingCalls = opts.maxTotalModelCalls - recordBudget.modelCalls
+    const minReplayCallsForCandidate = tasks.search.length + tasks.validation.length
+    const computedReplayCap = Math.floor(remainingCalls / (2 * repeats * maxSteps))
+    if (computedReplayCap < minReplayCallsForCandidate) {
+      throw new Error(
+        `Budget guard stopped before orchestrator search: recorded ${recordBudget.modelCalls} call(s), leaving ${remainingCalls} call(s) (allows ${computedReplayCap} replay call(s), need >= ${minReplayCallsForCandidate} for 1 candidate). Raise --max-total-model-calls or use --quick.`
+      )
+    }
+    remainingReplayCallsCap = computedReplayCap
+  }
+
   if (opts.resume && existsSync(campaignPath)) {
-    updateCampaignBudget(campaignPath, opts)
+    updateCampaignBudget(campaignPath, opts, { remainingReplayCallsCap })
   } else {
     buildLiveCampaignConfig({
-      mode,
+      mode: effectiveMode,
+      quick: opts.quick,
       searchRecords,
       validationRecords,
       outPath: campaignPath,
-      options: opts
+      options: opts,
+      remainingReplayCallsCap
     })
   }
 
-  logStep(opts.json, 4, 6, 'Proposing & evaluating candidates (Search + Validation)')
+  logStep(opts.json, 4, 6, 'Proposing & evaluating candidates (Search + Canary + Validation)')
   spawnJsonTool(bins.orchestrator, ['--json'], {
     cwd: DEMO_ROOT,
     input: JSON.stringify({
@@ -453,27 +696,64 @@ async function runLive(mode, opts) {
   if (state.status === 'error') {
     throw new Error(`Orchestrator campaign ended in error (stopReason=${state.stopReason}). Inspect ${join(archiveDir, 'events.jsonl')}.`)
   }
+
   let holdoutVerification = null
   const bestId = state.bestCandidateId
   logStep(opts.json, 5, 6, 'Checking candidate admission')
   if (bestId && bestId !== 'seed') {
     logDetail(opts.json, `Best admitted candidate: ${bestId}`)
+    const midBudget = computeCombinedBudgetSummary({ recordBudget, archiveDir, model, rateOpts })
+    const holdoutCallsNeed = tasks.holdout.length * (1 + 2 * repeats) * maxSteps
+    const archiveModelCalls = midBudget.totalModelCalls - recordBudget.modelCalls
+    const holdoutRecordCap = opts.maxTotalModelCalls !== undefined
+      ? Math.max(0, opts.maxTotalModelCalls - archiveModelCalls)
+      : null
+    if (opts.maxTotalModelCalls !== undefined && midBudget.totalModelCalls + holdoutCallsNeed > opts.maxTotalModelCalls) {
+      guardTriggered = true
+      guardReason = `Skipping Holdout: ${midBudget.totalModelCalls} + up to ${holdoutCallsNeed} exceeds --max-total-model-calls ${opts.maxTotalModelCalls}.`
+    } else if (opts.maxCostUsd !== undefined && midBudget.costKnown && midBudget.estimatedCostUsd >= opts.maxCostUsd) {
+      guardTriggered = true
+      guardReason = `Skipping Holdout: estimated cost $${midBudget.estimatedCostUsd.toFixed(4)} reached --max-cost-usd $${opts.maxCostUsd}.`
+    }
+
     logStep(opts.json, 6, 6, 'Holdout verification (Fresh Seed)')
-    const holdoutRecords = recordTasks({ tasks: tasks.holdout, project, workspaceDir: envInfo.workspaceDir, account: opts.account, env: toolEnv })
-    saveSessionsManifest(sessionsPath, holdoutRecords)
-    buildHoldoutConfig({ project, holdoutRecords, outPath: holdoutPath, templateMode: mode, options: opts })
-    spawnJsonTool(bins.orchestrator, ['--json'], {
-      input: JSON.stringify({
-        action: 'verify',
-        archive: archiveDir,
-        holdout: holdoutPath,
-        candidate: bestId
-      }),
-      env: toolEnv
-    })
-    const vp = join(archiveDir, 'holdout', bestId, 'verification.json')
-    if (existsSync(vp)) {
-      holdoutVerification = JSON.parse(readFileSync(vp, 'utf8'))
+    if (guardTriggered) {
+      logDetail(opts.json, guardReason)
+    } else {
+      const holdoutRecords = recordTasks({
+        tasks: tasks.holdout,
+        project,
+        workspaceDir: envInfo.workspaceDir,
+        account: opts.account,
+        permissionMode: opts.permissionMode,
+        expectedDbSha256: envInfo.db.sha256,
+        maxStepsHint: maxSteps,
+        maxTotalModelCalls: holdoutRecordCap,
+        budgetState: recordBudget,
+        env: toolEnv
+      })
+      saveSessionsManifest(sessionsPath, holdoutRecords)
+      buildHoldoutConfig({
+        project,
+        holdoutRecords,
+        outPath: holdoutPath,
+        templateMode: opts.quick ? 'quick' : effectiveMode,
+        options: opts
+      })
+      spawnJsonTool(bins.orchestrator, ['--json'], {
+        cwd: DEMO_ROOT,
+        input: JSON.stringify({
+          action: 'verify',
+          archive: archiveDir,
+          holdout: holdoutPath,
+          candidate: bestId
+        }),
+        env: toolEnv
+      })
+      const vp = join(archiveDir, 'holdout', bestId, 'verification.json')
+      if (existsSync(vp)) {
+        holdoutVerification = JSON.parse(readFileSync(vp, 'utf8'))
+      }
     }
   } else {
     logDetail(opts.json, 'No non-seed candidate admitted; skipping Holdout recording to save model cost.')
@@ -481,8 +761,16 @@ async function runLive(mode, opts) {
     logDetail(opts.json, 'Skipped.')
   }
 
+  const dbIntegrity = verifyFinalDbIntegrity(envInfo.db.path, envInfo.db.sha256)
+  const budgetSummary = {
+    ...computeCombinedBudgetSummary({ recordBudget, archiveDir, model, rateOpts }),
+    guardTriggered,
+    guardReason
+  }
+
   const summary = summarizeRun({
     mode,
+    quick: opts.quick,
     simulated: false,
     seed: tasks.seed,
     tasks,
@@ -490,7 +778,9 @@ async function runLive(mode, opts) {
     holdoutVerification,
     failureCategories: analysis.categories,
     archiveDir,
-    reportsDir
+    reportsDir,
+    dbIntegrity,
+    budgetSummary
   })
   writeDemoReports(summary, {
     mdPath: join(reportsDir, 'demo-summary.md'),
@@ -501,14 +791,15 @@ async function runLive(mode, opts) {
   if (opts.json) {
     console.log(JSON.stringify(summary, null, 2))
   } else {
-    logDetail(false, `Outcome: ${summary.headline}`)
+    logDetail(false, `Verdict: ${summary.outcome.overall} — ${summary.headline}`)
+    logDetail(false, `DB integrity: verified (${dbIntegrity.initialSha256.slice(0, 12)})`)
     logDetail(false, `Report: ${join(reportsDir, 'demo-summary.html')}`)
   }
 }
 
 function runReport(opts) {
   if (!existsSync(LATEST_PATH)) {
-    const msg = 'No experiment report found yet. Run `npm run offline` (or `npm run minimal`) first.'
+    const msg = 'No experiment report found yet. Run `npm run offline` (or `npm run quick` / `npm run minimal`) first.'
     if (opts.json) console.log(JSON.stringify({ error: { message: msg } }))
     else console.error(msg)
     process.exit(1)
@@ -518,10 +809,12 @@ function runReport(opts) {
     console.log(JSON.stringify(summary, null, 2))
     return
   }
-  console.log(`DSH Agent RSI Demo — Latest Report (${summary.mode.toUpperCase()})`)
+  console.log(`DSH Agent RSI Demo — Latest Report (${summary.mode.toUpperCase()}${summary.quick ? ' / QUICK' : ''})`)
+  console.log(`  Verdict  : ${summary.outcome?.overall ?? 'inconclusive'}`)
   console.log(`  Headline : ${summary.headline}`)
   console.log(`  Best     : ${summary.bestCandidateId ?? 'none'}`)
-  console.log(`  Holdout  : ${summary.holdout ? summary.holdout.status : 'skipped'}`)
+  console.log(`  Holdout  : ${summary.outcome?.holdout ?? (summary.holdout ? summary.holdout.status : 'skipped')}`)
+  console.log(`  DB Hash  : ${summary.dbIntegrity?.verified ? 'verified' : 'unknown'}`)
   console.log('  Files    :')
   for (const f of summary.reportFiles ?? []) {
     console.log(`    - ${f}`)
@@ -535,17 +828,27 @@ if (isDirectRun(import.meta.url)) {
       console.log(HELP)
     } else if (opts.cmd === 'offline') {
       await runOffline(opts)
-    } else if (opts.cmd === 'minimal' || opts.cmd === 'autonomous') {
+    } else if (opts.cmd === 'quick' || opts.cmd === 'minimal' || opts.cmd === 'autonomous') {
       await runLive(opts.cmd, opts)
     } else if (opts.cmd === 'report') {
       runReport(opts)
     } else if (opts.cmd === 'doctor') {
-      const report = await runDoctor()
+      const report = await runDoctor({ verifyAuth: opts.verifyAuth })
       console.log(opts.json ? JSON.stringify(report, null, 2) : formatDoctorText(report))
       process.exit(report.readiness.offline ? 0 : 1)
     } else if (opts.cmd === 'reset') {
-      const res = resetDemo()
-      console.log(opts.json ? JSON.stringify(res, null, 2) : `Removed ${res.removed.length} runtime item(s) under .demo/.`)
+      const res = resetDemo({ dryRun: opts.dryRun, keepDb: opts.keepDb })
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2))
+      } else if (!res.exists) {
+        console.log(`Nothing to reset (${res.rootDir} does not exist).`)
+      } else {
+        console.log(`${opts.dryRun ? 'Would remove' : 'Removed'} ${res.removed.length} known runtime item(s) under ${res.rootDir}.`)
+        if (res.kept.length) console.log(`Kept: ${res.kept.join(', ')}`)
+        if (res.skippedUnknown.length) {
+          console.log(`Skipped ${res.skippedUnknown.length} unrelated item(s): ${res.skippedUnknown.join(', ')}`)
+        }
+      }
     } else {
       throw new Error(`Unknown command "${opts.cmd}". Run with --help for usage.`)
     }

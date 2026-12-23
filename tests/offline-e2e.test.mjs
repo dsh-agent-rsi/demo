@@ -48,6 +48,13 @@ test('offline end-to-end flow verifies doctor, orchestrator, holdout, reports, w
     assert.equal(summary.simulated, true)
     assert.equal(summary.bestCandidateId, 'candidate-b-semantic-verify')
     assert.equal(summary.holdout.status, 'admitted')
+    assert.equal(summary.outcome.overall, 'improved')
+    assert.equal(summary.outcome.holdout, 'improved')
+    assert.equal(summary.dbIntegrity.verified, true)
+    assert.ok(summary.budgetSummary.totalArms > 0)
+
+    // Confirm Canary ran and archived results.
+    assert.equal(existsSync(join(summary.archiveDir, 'candidates', 'candidate-b-semantic-verify', 'canary', 'eval-aggregate.json')), true)
 
     // Confirm Search progression (3/6 -> 4/6 -> 5/6) and Holdout (1/3 -> 2/3).
     const seed = summary.candidates.find(c => c.id === 'seed')
@@ -79,11 +86,20 @@ test('offline end-to-end flow verifies doctor, orchestrator, holdout, reports, w
     const html = readFileSync(htmlPath, 'utf8')
     assert.match(html, /Content-Security-Policy/)
     assert.match(html, /candidate-b-semantic-verify/)
+    assert.match(html, /DB hash verified/)
 
     const reportOut = JSON.parse(runNode('scripts/run.mjs', ['report', '--json']))
     assert.equal(reportOut.bestCandidateId, 'candidate-b-semantic-verify')
+
+    // Verify offline --quick completes cleanly with 2/1/1 split and honest verdict.
+    const quickSummary = JSON.parse(runNode('scripts/run.mjs', ['offline', '--quick', '--json']))
+    assert.equal(quickSummary.quick, true)
+    assert.deepEqual(quickSummary.splits, { search: 2, validation: 1, holdout: 1 })
+    assert.equal(quickSummary.dbIntegrity.verified, true)
   } finally {
     rmSync(linkDir, { recursive: true, force: true })
+    // Remove test sibling marker so reset cleanly removes the empty .demo root too.
+    rmSync(join(RUNTIME_ROOT, 'runs', 'minimal'), { recursive: true, force: true })
     runNode('scripts/reset.mjs', ['--json'])
     assert.equal(existsSync(RUNTIME_ROOT), false)
   }

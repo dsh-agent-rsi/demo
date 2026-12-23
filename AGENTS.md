@@ -8,46 +8,49 @@ Run reproducible Agent Harness RSI experiments on the local MiniShop SQLite data
 
 ## Safe Workflow (Execute in Order)
 
-1. **Check environment (read-only)**:
+1. **Check layered readiness (read-only, zero API cost)**:
    ```bash
    npm run doctor -- --json
    ```
-   Confirm `readiness.offline === true` before running any experiment. For `minimal` or `autonomous`, confirm `readiness.minimal === true` (`dsh` installed and authenticated).
+   Check `modes.<mode>.runtimeAvailable`, `providerConfigured`, `authenticationVerified` (`"not_checked"` by default), `proposerConfigured`, and `readyToExecute`.
 
-2. **Verify toolchain offline (zero model cost)**:
+2. **Preview execution count and cost (zero API cost)**:
+   ```bash
+   npm run quick -- --dry-run --account --json
+   npm run minimal -- --dry-run --model deepseek-flash --json
+   ```
+
+3. **Verify toolchain offline (zero API cost)**:
    ```bash
    npm run offline -- --json
    ```
-   Inspect the JSON summary (`headline`, `bestCandidateId`, `candidates`, `holdout`, `reportFiles`).
+   Inspect `outcome` (`improved` / `cost_improved` / `maintained` / `regressed` / `inconclusive`), `dbIntegrity.verified`, `budgetSummary`, `candidates`, and `reportFiles`.
 
-3. **Run live RSI only when explicitly requested and budgeted**:
-   - Minimal mode (built-in deterministic proposer):
+4. **Run live RSI only when explicitly requested and budgeted**:
+   - Quick mode (12 max executions, L1 preset selection):
      ```bash
-     node --disable-warning=ExperimentalWarning scripts/run.mjs minimal --max-rounds 2 --max-candidates 2 --json
+     npm run quick -- --account --max-total-model-calls 60 --json
      ```
-   - Autonomous mode (external CLI proposer):
+   - Minimal mode (54 max executions, Canary enabled, L1 preset selection):
      ```bash
-     DSH_DEMO_PROPOSER_CMD="<cmd>" node --disable-warning=ExperimentalWarning scripts/run.mjs autonomous --max-rounds 3 --max-candidates 6 --json
+     npm run minimal -- --account --max-cost-usd 0.50 --json
      ```
-   - Respect `--repeats`, `--max-steps`, `--max-rounds`, `--max-candidates`, and `--max-replay-calls`.
+   - Autonomous mode (L2 dynamic prompt generation via external CLI in isolated temp cwd):
+     ```bash
+     DSH_DEMO_PROPOSER_CMD="<cmd>" npm run autonomous -- --account --max-total-model-calls 300 --json
+     ```
 
-4. **Reset generated state cleanly when done**:
+5. **Reset generated state safely when done**:
    ```bash
    npm run reset
    ```
+   Requires a valid `.dsh-demo-root` marker and skips unrelated files.
 
 ## Hard Boundaries (Never Violate)
 
-- **Do NOT read or leak `evaluators/answers.json` or Holdout tasks into candidate prompts** when acting as a proposer or optimizing a harness.
-- **Do NOT modify `evaluators/*`, `datasets/minishop/*`, or `.demo/runs/*/archive/candidates/*/harness/*`** during an active campaign — `dsh-orchestrator` enforces `freezeEvalSpecs` and SHA-256 `verifyHarnessSnapshot` and will halt with `eval_tampered` / `harness_tampered`.
-- **Do NOT bypass `harness/tools/readonly-sql.mjs`** or disable `PRAGMA query_only = ON` / `readOnly: true`.
-- **Do NOT fabricate improvements**: report `rejected`, `inconclusive`, or `error` outcomes honestly when real models do not improve.
-- **Do NOT claim statistical significance** on MiniShop's 6/3/3 splits when `mcnemar.underpowered === true`.
-
-## Key Files
-
-- `datasets/minishop/tasks.json` — 12 task prompts (6 search / 3 validation / 3 holdout), zero ground-truth answers
-- `harness/tools/readonly-sql.mjs` — enforced read-only SQLite CLI
-- `campaigns/{offline,minimal,autonomous}.yaml` — orchestrator campaign configs and defaults
-- `proposers/{deterministic,external}.mjs` — Orchestrator External Proposer Contract adapters
-- `evaluators/evaluation.yaml` & `evaluators/sql-result.mjs` — isolated grader (frozen during campaigns)
+- **Never report a `maintained` tie as an improvement.** Always read `outcome.overall` / `outcome.holdout`.
+- **Do NOT read or leak `evaluators/answers.json` or Holdout tasks** when acting as a proposer.
+- **Do NOT modify `evaluators/*`, `datasets/minishop/*`, or `.demo/runs/*/archive/candidates/*/harness/*`** during an active campaign — `freezeEvalSpecs` and `verifyHarnessSnapshot` fail closed.
+- **Do NOT bypass `harness/tools/readonly-sql.mjs`**, `--permission-mode read-only`, or the `readonly-workspace` diff gate.
+- **Note**: `dsh-replay record` ignores `--max-steps`; `--max-steps` applies to `compare`/`run` branches only.
+- **Note on optimization tiers**: `offline`/`quick`/`minimal` are **L1** (preset selection). `autonomous` targets **L2** (dynamic prompt generation). **L3** (structural/tool/multi-agent harness rewriting) is out of scope for this starter demo.

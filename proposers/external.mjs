@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -179,16 +180,30 @@ export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs =
     ? payload.config.maxSystemChars
     : 4500
 
+  const sanitizedEnv = { ...process.env }
+  delete sanitizedEnv.MINISHOP_DB
+  delete sanitizedEnv.MINISHOP_DB_SHA256
+  delete sanitizedEnv.DSH_DEMO_SESSIONS_FILE
+  delete sanitizedEnv.DSH_DEMO_ANALYSIS_FILE
+
+  const scratchCwd = mkdtempSync(join(tmpdir(), 'dsh-demo-proposer-'))
   const spawnOpts = {
+    cwd: scratchCwd,
+    env: sanitizedEnv,
     input: prompt,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
     timeout: timeoutMs,
     windowsHide: true
   }
-  const res = Array.isArray(cmd)
-    ? spawnSync(cmd[0], cmd.slice(1), spawnOpts)
-    : spawnSync(cmd, { ...spawnOpts, shell: true })
+  let res
+  try {
+    res = Array.isArray(cmd)
+      ? spawnSync(cmd[0], cmd.slice(1), spawnOpts)
+      : spawnSync(cmd, { ...spawnOpts, shell: true })
+  } finally {
+    try { rmSync(scratchCwd, { recursive: true, force: true }) } catch { /* best-effort */ }
+  }
 
   if (res.error) {
     if (res.error.code === 'ETIMEDOUT') {

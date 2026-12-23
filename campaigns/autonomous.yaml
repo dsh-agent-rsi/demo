@@ -30,6 +30,20 @@ preflight:
       format: json
       timeoutMs: 15000
 
+canary:
+  tasks:
+    - search-monthly-net-paid
+    - search-repeat-purchase-rate
+  repeats: 1
+  admission:
+    mode: improve_or_maintain
+    requireAggregatePass: false
+    requireCompletePairs: true
+    maxEvalErrors: 0
+    maxInconclusiveRate: 0
+    maxRegressions: 0
+    allowZeroPass: false
+
 admission:
   mode: improve_or_maintain
   requireAggregatePass: false

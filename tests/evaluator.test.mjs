@@ -136,3 +136,44 @@ test('sql-result rejects rows-only submissions without SQL and classifies SQLite
     )
   })
 })
+
+test('sql-result detects modified arm workspace SQLite DB as db_tampered', async () => {
+  const { chmodSync: ch, copyFileSync, mkdirSync, mkdtempSync, rmSync: rm } = await import('node:fs')
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = mkdtempSync(join(tmpdir(), 'minishop-tamper-'))
+  const refDb = join(dir, 'ref.sqlite')
+  const armCwd = join(dir, 'arm')
+  const armDb = join(armCwd, 'data', 'minishop.sqlite')
+  try {
+    generateMinishopDb({ outPath: refDb, readOnlyMode: true })
+    mkdirSync(join(armCwd, 'data'), { recursive: true })
+    copyFileSync(refDb, armDb)
+    ch(armDb, 0o644)
+    const w = new DatabaseSync(armDb)
+    w.exec('DELETE FROM refunds WHERE refund_id = 1')
+    w.close()
+
+    const answers = JSON.parse(readFileSync(ANSWERS_PATH, 'utf8'))
+    const spec = answers.tasks['search-active-catalog']
+    const verdict = gradeSubmission({
+      ...makePayload({
+        taskId: 'search-active-catalog',
+        dbPath: refDb,
+        finalText: '```json\n' + JSON.stringify({ sql: spec.referenceSql }) + '\n```'
+      }),
+      result: {
+        parent: 'session-minishop-search-active-catalog',
+        cwd: armCwd,
+        status: 'completed',
+        finalText: '```json\n' + JSON.stringify({ sql: spec.referenceSql }) + '\n```'
+      }
+    })
+    assert.equal(verdict.status, 'fail')
+    assert.equal(verdict.evidence.failureCategory, 'db_tampered')
+    assert.equal(verdict.evidence.dbIntegrityVerified, false)
+  } finally {
+    try { ch(refDb, 0o644) } catch { /* ignore */ }
+    try { ch(armDb, 0o644) } catch { /* ignore */ }
+    rm(dir, { recursive: true, force: true })
+  }
+})

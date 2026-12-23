@@ -33,6 +33,11 @@ jobs:
       - name: Check environment doctor
         run: npm run doctor
 
+      - name: Preview quick and minimal dry-run plans
+        run: |
+          npm run quick -- --dry-run
+          npm run minimal -- --dry-run --model deepseek-flash
+
       - name: Run offline demo
         run: npm run offline
 

@@ -1,8 +1,19 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { canonicalDbHash } from '../datasets/minishop/generate.mjs'
 import { executeReadonlySql, stripCommentsAndLiterals } from '../harness/tools/readonly-sql.mjs'
+
+function hashDbReadonly(filePath) {
+  const db = new DatabaseSync(resolve(filePath), { readOnly: true })
+  try {
+    return canonicalDbHash(db)
+  } finally {
+    db.close()
+  }
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DEMO_ROOT = resolve(HERE, '..')
@@ -243,6 +254,70 @@ export function gradeSubmission(payload) {
     }
   }
 
+  let referenceDbHash
+  try {
+    referenceDbHash = hashDbReadonly(dbPath)
+  } catch (err) {
+    return {
+      status: 'error',
+      score: null,
+      explain: `Failed to verify MiniShop SQLite integrity at ${dbPath}: ${err.message}`
+    }
+  }
+  const expectedEnvHash = process.env.MINISHOP_DB_SHA256
+  if (expectedEnvHash && referenceDbHash !== expectedEnvHash) {
+    return {
+      status: 'fail',
+      score: 0,
+      explain: `[${taskId}] Reference MiniShop database hash mismatch (expected ${expectedEnvHash.slice(0, 12)}, got ${referenceDbHash.slice(0, 12)}).`,
+      evidence: {
+        taskId,
+        split: taskSpec.split,
+        difficulty: taskSpec.difficulty,
+        failureCategory: 'db_tampered',
+        dbIntegrityVerified: false
+      }
+    }
+  }
+
+  const armCwd = payload?.result?.cwd
+  if (typeof armCwd === 'string' && armCwd.trim()) {
+    const armDbPath = join(resolve(armCwd), 'data', 'minishop.sqlite')
+    if (existsSync(armDbPath)) {
+      let armDbHash
+      try {
+        armDbHash = hashDbReadonly(armDbPath)
+      } catch (err) {
+        return {
+          status: 'fail',
+          score: 0,
+          explain: `[${taskId}] Agent workspace database could not be verified: ${err.message}`,
+          evidence: {
+            taskId,
+            split: taskSpec.split,
+            difficulty: taskSpec.difficulty,
+            failureCategory: 'db_tampered',
+            dbIntegrityVerified: false
+          }
+        }
+      }
+      if (armDbHash !== referenceDbHash) {
+        return {
+          status: 'fail',
+          score: 0,
+          explain: `[${taskId}] Agent workspace database was modified (expected ${referenceDbHash.slice(0, 12)}, got ${armDbHash.slice(0, 12)}).`,
+          evidence: {
+            taskId,
+            split: taskSpec.split,
+            difficulty: taskSpec.difficulty,
+            failureCategory: 'db_tampered',
+            dbIntegrityVerified: false
+          }
+        }
+      }
+    }
+  }
+
   let expected
   try {
     expected = executeReadonlySql(dbPath, taskSpec.referenceSql, { maxRows: 500 })
@@ -347,6 +422,7 @@ export function gradeSubmission(payload) {
         split: taskSpec.split,
         difficulty: taskSpec.difficulty,
         executedSql,
+        dbIntegrityVerified: true,
         rowCount: expected.rows.length
       }
     }

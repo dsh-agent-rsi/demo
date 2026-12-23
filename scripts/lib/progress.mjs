@@ -22,14 +22,18 @@ function fmtRate(metrics, taskCount) {
 }
 
 export function renderSummaryMarkdown(summary) {
+  const outcome = summary.outcome ?? { search: 'inconclusive', holdout: null, overall: 'inconclusive' }
   const lines = [
-    `# DSH Agent RSI Demo — ${summary.mode.toUpperCase()} Report`,
+    `# DSH Agent RSI Demo — ${summary.mode.toUpperCase()}${summary.quick ? ' (QUICK)' : ''} Report`,
     '',
     `- **Generated at**: ${summary.finishedAt}`,
     `- **Mode**: \`${summary.mode}\`${summary.simulated ? ' (simulated offline model against real SQLite DB)' : ' (live DSH execution)'}`,
-    `- **Dataset**: MiniShop SQLite (seed \`${summary.seed}\`, 12 tasks: 6 search / 3 validation / 3 holdout)`,
+    `- **Optimization level**: ${summary.optimizationLevel ?? 'L1 (preset selection)'}`,
+    `- **Dataset**: MiniShop SQLite (seed \`${summary.seed}\`, ${summary.splits.search} search / ${summary.splits.validation} validation / ${summary.splits.holdout} holdout)`,
+    `- **DB integrity**: ${summary.dbIntegrity?.verified ? `verified (\`${summary.dbIntegrity.initialSha256.slice(0, 12)}\`)` : 'NOT VERIFIED'}`,
     `- **Stop reason**: \`${summary.stopReason}\``,
     `- **Best candidate**: \`${summary.bestCandidateId ?? 'none'}\``,
+    `- **Verdict**: \`${outcome.overall}\` (search: \`${outcome.search}\`, holdout: \`${outcome.holdout ?? 'skipped'}\`)`,
     `- **Outcome**: ${summary.headline}`,
     '',
     '## Candidates',
@@ -50,12 +54,28 @@ export function renderSummaryMarkdown(summary) {
     const h = summary.holdout
     lines.push(
       `- **Status**: \`${h.status}\``,
+      `- **Outcome verdict**: \`${outcome.holdout ?? 'inconclusive'}\``,
       `- **Baseline (Fresh Seed)**: ${fmtRate(h.baselineMetrics, summary.splits.holdout)}`,
       `- **Candidate (\`${h.candidateId}\`)**: ${fmtRate(h.candidateMetrics, summary.splits.holdout)}`,
       `- **Reason**: ${h.reason ?? '—'}`
     )
   } else {
-    lines.push('- Holdout verification was skipped because no non-seed candidate was admitted.')
+    lines.push('- Holdout verification was skipped (no non-seed candidate admitted or stopped by budget guard).')
+  }
+
+  if (summary.budgetSummary) {
+    const b = summary.budgetSummary
+    lines.push('', '## Execution & Budget Summary', '')
+    lines.push(`- **Task executions (arms)**: ${b.totalArms}`)
+    lines.push(`- **Recorded model calls**: ${b.totalModelCalls}`)
+    if (b.costKnown && typeof b.estimatedCostUsd === 'number') {
+      lines.push(`- **Estimated cost**: $${b.estimatedCostUsd.toFixed(4)} (${b.rateSource})`)
+    } else {
+      lines.push(`- **Estimated cost**: N/A (${b.rateSource ?? 'unknown model rate'})`)
+    }
+    if (b.guardTriggered) {
+      lines.push(`- **Budget guard**: triggered — ${b.guardReason ?? 'limit reached'}`)
+    }
   }
 
   if (summary.failureCategories && Object.keys(summary.failureCategories).length > 0) {
@@ -75,7 +95,7 @@ export function renderSummaryMarkdown(summary) {
   if (!summary.simulated) {
     lines.push(
       '',
-      '> Real LLM evaluations can show no improvement, all candidates rejected, or variance across runs. The workflow guarantees reproducibility of the harness and grader, not guaranteed evolution.'
+      '> Real LLM evaluations can show no improvement, maintained ties, regressions, or variance across runs. The workflow guarantees reproducibility of the harness and grader, not guaranteed evolution.'
     )
   }
   lines.push('')
@@ -83,6 +103,7 @@ export function renderSummaryMarkdown(summary) {
 }
 
 export function renderSummaryHtml(summary) {
+  const outcome = summary.outcome ?? { search: 'inconclusive', holdout: null, overall: 'inconclusive' }
   const rows = summary.candidates.map(c => {
     const searchStr = fmtRate(c.metrics, summary.splits.search)
     const valStr = c.validation?.metrics ? fmtRate(c.validation.metrics, summary.splits.validation) : '—'
@@ -97,14 +118,32 @@ export function renderSummaryHtml(summary) {
     </tr>`
   }).join('\n')
 
+  const verdictBadgeClass = outcome.overall === 'improved' || outcome.overall === 'cost_improved'
+    ? 'ok'
+    : outcome.overall === 'regressed'
+      ? 'fail'
+      : outcome.overall === 'maintained'
+        ? 'seed'
+        : 'warn'
+
   const holdoutHtml = summary.holdout
     ? `<div class="grid">
-        <div class="card"><div class="label">Holdout Status</div><div class="value">${escapeHtml(summary.holdout.status)}</div></div>
+        <div class="card"><div class="label">Holdout Verdict</div><div class="value"><span class="badge ${verdictBadgeClass}">${escapeHtml(outcome.holdout ?? 'inconclusive')}</span></div></div>
         <div class="card"><div class="label">Baseline (Fresh Seed)</div><div class="value">${escapeHtml(fmtRate(summary.holdout.baselineMetrics, summary.splits.holdout))}</div></div>
         <div class="card"><div class="label">Candidate (${escapeHtml(summary.holdout.candidateId)})</div><div class="value">${escapeHtml(fmtRate(summary.holdout.candidateMetrics, summary.splits.holdout))}</div></div>
       </div>
       <p class="muted">${escapeHtml(summary.holdout.reason ?? '')}</p>`
-    : '<p class="muted">Holdout verification was skipped because no non-seed candidate was admitted.</p>'
+    : '<p class="muted">Holdout verification was skipped (no non-seed candidate admitted or stopped by budget guard).</p>'
+
+  const budgetHtml = summary.budgetSummary
+    ? `<h2>Execution &amp; Budget Summary</h2>
+       <div class="grid">
+         <div class="card"><div class="label">Task Executions (Arms)</div><div class="value">${escapeHtml(summary.budgetSummary.totalArms)}</div></div>
+         <div class="card"><div class="label">Recorded Model Calls</div><div class="value">${escapeHtml(summary.budgetSummary.totalModelCalls)}</div></div>
+         <div class="card"><div class="label">Estimated Cost</div><div class="value">${summary.budgetSummary.costKnown && typeof summary.budgetSummary.estimatedCostUsd === 'number' ? '$' + escapeHtml(summary.budgetSummary.estimatedCostUsd.toFixed(4)) : 'N/A'}</div></div>
+       </div>
+       ${summary.budgetSummary.guardTriggered ? `<p class="muted"><strong>Budget guard triggered:</strong> ${escapeHtml(summary.budgetSummary.guardReason ?? 'limit reached')}</p>` : ''}`
+    : ''
 
   const failureItems = Object.entries(summary.failureCategories ?? {})
     .sort((a, b) => b[1] - a[1])
@@ -114,6 +153,10 @@ export function renderSummaryHtml(summary) {
   const artifactItems = (summary.reportFiles ?? [])
     .map(f => `<li><code>${escapeHtml(f)}</code></li>`)
     .join('')
+
+  const dbBadge = summary.dbIntegrity?.verified
+    ? `DB hash verified (${escapeHtml(summary.dbIntegrity.initialSha256.slice(0, 12))})`
+    : 'DB hash NOT verified'
 
   return `<!doctype html>
 <html lang="en">
@@ -130,7 +173,7 @@ export function renderSummaryHtml(summary) {
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin: 0.75rem 0; }
   .card { border: 1px solid #8884; border-radius: 8px; padding: 0.75rem 1rem; }
   .label { font-size: 0.8rem; opacity: 0.75; }
-  .value { font-size: 1.25rem; font-weight: 600; margin-top: 0.25rem; }
+  .value { font-size: 1.2rem; font-weight: 600; margin-top: 0.25rem; }
   table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.92rem; }
   th, td { border-bottom: 1px solid #8883; padding: 0.55rem 0.6rem; text-align: left; vertical-align: top; }
   .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
@@ -148,13 +191,15 @@ export function renderSummaryHtml(summary) {
 </style>
 </head>
 <body>
-  <h1>DSH Agent RSI Demo — ${escapeHtml(summary.mode.toUpperCase())}</h1>
+  <h1>DSH Agent RSI Demo — ${escapeHtml(summary.mode.toUpperCase())}${summary.quick ? ' (QUICK)' : ''}</h1>
   <div class="banner">
-    <strong>${escapeHtml(summary.headline)}</strong>
+    <span class="badge ${verdictBadgeClass}">${escapeHtml(outcome.overall)}</span>
+    <strong> ${escapeHtml(summary.headline)}</strong>
     <div class="muted">
       Generated: ${escapeHtml(summary.finishedAt)} · Seed: <code>${escapeHtml(summary.seed)}</code> ·
+      Level: <code>${escapeHtml(summary.optimizationLevel ?? 'L1 (preset selection)')}</code> ·
       Mode: <code>${escapeHtml(summary.mode)}</code>${summary.simulated ? ' (simulated offline model against real SQLite)' : ' (live DSH execution)'} ·
-      Stop reason: <code>${escapeHtml(summary.stopReason)}</code>
+      ${dbBadge}
     </div>
   </div>
 
@@ -167,6 +212,7 @@ export function renderSummaryHtml(summary) {
   <h2>Holdout Verification (Fresh Seed)</h2>
   ${holdoutHtml}
 
+  ${budgetHtml}
   ${failureItems ? `<h2>Baseline Search Failure Analysis</h2><ul>${failureItems}</ul>` : ''}
   ${artifactItems ? `<h2>Generated Artifacts</h2><ul>${artifactItems}</ul>` : ''}
 </body>

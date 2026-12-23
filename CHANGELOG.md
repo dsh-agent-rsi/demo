@@ -5,6 +5,24 @@ All notable changes to `@dsh-agent-rsi/demo` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-23
+
+### Added
+- `npm run quick` (`--quick`) 12-execution smoke mode (`2` Search / `1` Validation / `1` Holdout, `1` candidate, `1` round), cutting worst-case task executions by ~78% vs `minimal`.
+- `--dry-run` stage-by-stage task execution, Canary, model-call ceiling, and dated reference cost planner (`scripts/lib/pricing.mjs`).
+- Runtime budget guards `--max-total-model-calls` and `--max-cost-usd` (with explicit error when model pricing is unknown unless custom `--input-price-per-1m` / `--output-price-per-1m` are supplied).
+- L1 **Canary** fast-fail screening enabled in `campaigns/{offline,minimal,autonomous}.yaml` (`search-monthly-net-paid`, `search-repeat-purchase-rate`).
+- Honest 5-state experiment outcome classifier (`scripts/lib/outcome.mjs`): `improved`, `cost_improved`, `maintained`, `regressed`, `inconclusive`.
+- Read-only enforcement & integrity verification: `--permission-mode read-only` on `dsh-replay record`, required `readonly-workspace` diff gate (`max_files: 0`) in `evaluators/evaluation.yaml`, canonical MiniShop DB SHA-256 verification after every recorded task, inside `evaluators/sql-result.mjs` (`db_tampered`), and after campaign completion.
+- Isolated temporary `cwd` for external CLI optimizers in `proposers/external.mjs`.
+- `.dsh-demo-root` marker and allowlist protection in `scripts/reset.mjs` so unrelated files or unmarked `DSH_DEMO_HOME` directories are never deleted.
+- Explicit **L1 / L2 / L3** research capability framing in docs and reports.
+
+### Changed
+- Fixed `buildHeadline` so pass-rate ties (`maintained`) and `inconclusive`/`regressed` holdouts are never misreported as `"verified improvement"`.
+- Upgraded `scripts/doctor.mjs` to separate `runtimeAvailable`, `providerConfigured`, `authenticationVerified` (`"not_checked"` by default), `proposerConfigured` (`autonomous` requires explicit `DSH_DEMO_PROPOSER_CMD`), and `readyToExecute`.
+- Updated `scripts/lib/progress.mjs` reports to include outcome verdicts, L1/L2 tier, DB integrity status, and execution/budget summary.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added

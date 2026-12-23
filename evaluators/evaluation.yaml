@@ -18,6 +18,12 @@ evaluators:
     required: true
     description: No tool errors may occur during execution.
 
+  - id: readonly-workspace
+    type: diff
+    max_files: 0
+    required: true
+    description: Agent must not create, modify, or delete any file in the read-only workspace.
+
   - id: sql-result
     type: external
     scope: single

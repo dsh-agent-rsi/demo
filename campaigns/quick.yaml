@@ -1,0 +1,73 @@
+# Minimal 12-execution smoke campaign (`npm run quick`).
+# Search (2) + Validation (1) + Holdout (1), 1 candidate, 1 round, 1 repeat.
+# Cuts worst-case task executions from 54 (minimal) to 12 (~78% fewer runs).
+version: 1
+campaign: minishop-quick
+project: minishop-quick
+repeats: 1
+selectionPolicy: pareto
+baselineMode: seed
+
+taskSelection:
+  search:
+    - search-monthly-net-paid
+    - search-repeat-purchase-rate
+  validation:
+    - val-top-customers-net-spend
+  holdout:
+    - holdout-segment-aov-net
+
+proposer:
+  command: ["node", "proposers/deterministic.mjs"]
+  maxProposalsPerRound: 1
+  timeoutMs: 60000
+
+mutation:
+  allowFields:
+    - system
+  maxChangedLines: 40
+  maxChangedChars: 2200
+  maxSystemChars: 4500
+  freezeEvalSpecs: true
+
+preflight:
+  failFast: true
+  checks:
+    - name: system-prompt-guard
+      command: ["node", "../scripts/lib/preflight-check.mjs"]
+      format: json
+      timeoutMs: 15000
+
+admission:
+  mode: improve_or_maintain
+  requireAggregatePass: false
+  requireCompletePairs: true
+  maxEvalErrors: 0
+  maxInconclusiveRate: 0
+  maxRegressions: 0
+  allowZeroPass: false
+
+aggregateConfig:
+  version: 1
+  baseline: baseline
+  task_pass_rule: all
+  mcnemar:
+    alpha: 0.05
+    required: false
+  regression_gate:
+    max_count: 0
+    require_complete_pairs: true
+    required: true
+
+reports:
+  enabled: true
+  formats:
+    - html
+    - md
+
+maxSteps: 6
+budget:
+  maxRounds: 1
+  maxCandidates: 1
+  maxReplayCalls: 10
+  maxConsecutiveErrors: 2
