@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveResearchWorkspaceDir } from '../scripts/lib/paths.mjs'
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const ALLOWED_VARIANT_KEYS = new Set(['system'])
+export const PROPOSER_WORKSPACE_MODES = Object.freeze(['ephemeral', 'persistent'])
 
 function loadOptionalSearchAnalysis(payload) {
   const analysisPath = payload?.config?.analysisFile || process.env.DSH_DEMO_ANALYSIS_FILE
@@ -25,11 +27,31 @@ function loadOptionalSearchAnalysis(payload) {
   }
 }
 
+function sanitizeSearchTaskSummaries(rawSummaries) {
+  if (!rawSummaries || typeof rawSummaries !== 'object' || Array.isArray(rawSummaries)) return null
+  const out = {}
+  let hasEntries = false
+  for (const [candId, list] of Object.entries(rawSummaries)) {
+    if (!Array.isArray(list) || list.length === 0) continue
+    out[candId] = list.map(item => ({
+      taskId: item?.taskId ?? null,
+      status: item?.status ?? null,
+      passRate: item?.passRate ?? null,
+      flaky: item?.flaky ?? null,
+      score: item?.score ?? null,
+      failedEvaluators: Array.isArray(item?.failedEvaluators) ? item.failedEvaluators : []
+    }))
+    hasEntries = true
+  }
+  return hasEntries ? out : null
+}
+
 export function buildOptimizerPrompt(payload) {
   const maxProposals = Number.isSafeInteger(payload?.maxProposals) && payload.maxProposals > 0
     ? payload.maxProposals
     : 2
   const analysis = loadOptionalSearchAnalysis(payload)
+  const taskSummaries = sanitizeSearchTaskSummaries(payload?.searchTaskSummaries)
   const sanitizedHistory = (Array.isArray(payload?.history) ? payload.history : []).map(h => ({
     id: h?.id,
     status: h?.status,
@@ -53,7 +75,7 @@ export function buildOptimizerPrompt(payload) {
 
   return [
     'You are an autonomous Harness RSI optimizer improving a SQL analyst system prompt.',
-    'Do NOT inspect files, holdout datasets, or answer keys. Use only the Search-split summary below.',
+    'Do NOT inspect dataset files, holdout datasets, or answer keys. Use only the Search-split summary below (and your own notes in your current working directory if persistent).',
     '',
     `Round: ${payload?.round ?? 1}`,
     `Max proposals to emit: ${maxProposals}`,
@@ -66,6 +88,7 @@ export function buildOptimizerPrompt(payload) {
     '',
     'Search-only history:',
     JSON.stringify(sanitizedHistory, null, 2),
+    ...(taskSummaries ? ['', 'Search-only per-task outcomes:', JSON.stringify(taskSummaries, null, 2)] : []),
     ...(analysis ? ['', 'Search-only failure analysis:', JSON.stringify(analysis, null, 2)] : []),
     '',
     'Respond with ONLY a JSON object matching this exact schema:',
@@ -207,7 +230,58 @@ function recordProposerUsage(cmd, payload, durationMs, parsed = null, status = '
   }
 }
 
-export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs = 180000 } = {}) {
+export function prepareProposerWorkspace({ mode = 'ephemeral', workspaceDir = null } = {}) {
+  if (!PROPOSER_WORKSPACE_MODES.includes(mode)) {
+    throw new Error(`Invalid proposer workspaceMode "${String(mode)}": expected one of ${PROPOSER_WORKSPACE_MODES.join(', ')}`)
+  }
+  if (mode === 'ephemeral') {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-demo-proposer-'))
+    return {
+      mode: 'ephemeral',
+      dir,
+      cleanup() {
+        try { rmSync(dir, { recursive: true, force: true }) } catch { /* best-effort */ }
+      }
+    }
+  }
+
+  const dir = resolve(workspaceDir || process.env.DSH_DEMO_RESEARCH_WORKSPACE || resolveResearchWorkspaceDir())
+  mkdirSync(dir, { recursive: true })
+  if (!existsSync(join(dir, '.git'))) {
+    const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)))
+    const gitFlags = ['-c', 'core.autocrlf=false', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false']
+    const runWsGit = args => spawnSync('git', [...gitFlags, ...args], {
+      cwd: dir,
+      env: gitEnv,
+      encoding: 'utf8',
+      windowsHide: true
+    })
+    const initRes = runWsGit(['init'])
+    if (initRes.status === 0) {
+      runWsGit(['config', 'user.name', 'dsh-demo-researcher'])
+      runWsGit(['config', 'user.email', 'demo-researcher@local'])
+      const gitignore = join(dir, '.gitignore')
+      if (!existsSync(gitignore)) writeFileSync(gitignore, '.tmp/\n*.tmp\n', 'utf8')
+      runWsGit(['add', '-A'])
+      const commitRes = runWsGit(['commit', '--allow-empty', '-m', 'chore: initialize persistent demo research workspace'])
+      if (commitRes.status !== 0) {
+        throw new Error(`Failed to commit initial demo research workspace at ${dir}: ${(commitRes.stderr || '').trim()}`)
+      }
+    }
+  }
+  return {
+    mode: 'persistent',
+    dir,
+    cleanup() {}
+  }
+}
+
+export function runExternalOptimizer(payload, {
+  agentCommand = null,
+  timeoutMs = 180000,
+  workspaceMode = null,
+  workspaceDir = null
+} = {}) {
   const cmd = agentCommand ?? payload?.config?.agentCommand ?? process.env.DSH_DEMO_PROPOSER_CMD
   if (!cmd || (Array.isArray(cmd) && cmd.length === 0) || (typeof cmd === 'string' && !cmd.trim())) {
     throw new Error(
@@ -215,6 +289,8 @@ export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs =
     )
   }
 
+  const effectiveMode = workspaceMode ?? payload?.config?.workspaceMode ?? process.env.DSH_DEMO_WORKSPACE_MODE ?? 'ephemeral'
+  const effectiveDir = workspaceDir ?? payload?.config?.workspaceDir ?? process.env.DSH_DEMO_RESEARCH_WORKSPACE ?? null
   const prompt = buildOptimizerPrompt(payload)
   const maxProposals = Number.isSafeInteger(payload?.maxProposals) && payload.maxProposals > 0
     ? payload.maxProposals
@@ -229,10 +305,17 @@ export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs =
   delete sanitizedEnv.DSH_DEMO_SESSIONS_FILE
   delete sanitizedEnv.DSH_DEMO_ANALYSIS_FILE
   delete sanitizedEnv.DSH_DEMO_PROPOSER_USAGE_FILE
+  delete sanitizedEnv.DSH_DEMO_RESEARCH_WORKSPACE
+  delete sanitizedEnv.NPM_TOKEN
+  delete sanitizedEnv.GITHUB_TOKEN
+  delete sanitizedEnv.GH_TOKEN
 
-  const scratchCwd = mkdtempSync(join(tmpdir(), 'dsh-demo-proposer-'))
+  const ws = prepareProposerWorkspace({ mode: effectiveMode, workspaceDir: effectiveDir })
+  sanitizedEnv.DSH_RSI_WORKSPACE = ws.dir
+  sanitizedEnv.DSH_RSI_WORKSPACE_MODE = ws.mode
+
   const spawnOpts = {
-    cwd: scratchCwd,
+    cwd: ws.dir,
     env: sanitizedEnv,
     input: prompt,
     encoding: 'utf8',
@@ -247,7 +330,7 @@ export function runExternalOptimizer(payload, { agentCommand = null, timeoutMs =
       ? spawnSync(cmd[0], cmd.slice(1), spawnOpts)
       : spawnSync(cmd, { ...spawnOpts, shell: true })
   } finally {
-    try { rmSync(scratchCwd, { recursive: true, force: true }) } catch { /* best-effort */ }
+    ws.cleanup()
   }
   const durationMs = Date.now() - startedAt
 

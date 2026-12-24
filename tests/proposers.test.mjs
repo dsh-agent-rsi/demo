@@ -165,3 +165,78 @@ test('external proposer strips DSH_DEMO_PROPOSER_USAGE_FILE from child env and a
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('external proposer supports ephemeral stateless vs persistent Git research workspace across rounds and renders searchTaskSummaries', async () => {
+  const { existsSync, readFileSync } = await import('node:fs')
+  const { buildOptimizerPrompt } = await import('../proposers/external.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'minishop-ws-modes-'))
+  try {
+    const promptText = buildOptimizerPrompt({
+      round: 2,
+      maxProposals: 1,
+      parent: { variant: { system: 'base prompt' } },
+      history: [{ id: 'seed', status: 'seed', metrics: { passRate: 0.5 } }],
+      searchTaskSummaries: {
+        seed: [
+          { taskId: 'search-fanout-01', status: 'fail', passRate: 0, score: 0, failedEvaluators: ['sql-result'], taskArtifactDir: '/secret/host/path' }
+        ]
+      }
+    })
+    assert.match(promptText, /Search-only per-task outcomes:/)
+    assert.match(promptText, /search-fanout-01/)
+    assert.equal(promptText.includes('/secret/host/path'), false, 'taskArtifactDir host path should be stripped')
+
+    // Agent script that increments a counter file in its cwd and checks env scrubbing
+    const agentScript = join(root, 'memory-agent.mjs')
+    writeFileSync(agentScript, [
+      'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+      'process.stdin.resume();',
+      'process.stdin.on("end", () => {',
+      '  if (process.env.MINISHOP_DB || process.env.NPM_TOKEN) throw new Error("env leaked");',
+      '  const prev = existsSync("memory.json") ? JSON.parse(readFileSync("memory.json", "utf8")).visits : 0;',
+      '  const visits = prev + 1;',
+      '  writeFileSync("memory.json", JSON.stringify({ visits }));',
+      '  console.log(JSON.stringify({',
+      '    proposals: [{ name: `cand-visit-${visits}`, hypothesis: `visit ${visits}`, variant: { system: `Prompt visit ${visits}` } }],',
+      '    stop: false',
+      '  }));',
+      '});'
+    ].join('\n'), 'utf8')
+
+    const prevDb = process.env.MINISHOP_DB
+    process.env.MINISHOP_DB = '/tmp/should-be-scrubbed.sqlite'
+    try {
+      // 1. Ephemeral mode: Round 1 and Round 2 each start in a fresh clean directory (visits stays 1)
+      const eph1 = runExternalOptimizer(
+        { round: 1, maxProposals: 1, history: [], config: { workspaceMode: 'ephemeral' } },
+        { agentCommand: [process.execPath, agentScript] }
+      )
+      const eph2 = runExternalOptimizer(
+        { round: 2, maxProposals: 1, history: [], config: { workspaceMode: 'ephemeral' } },
+        { agentCommand: [process.execPath, agentScript] }
+      )
+      assert.equal(eph1.proposals[0].name, 'cand-visit-1')
+      assert.equal(eph2.proposals[0].name, 'cand-visit-1', 'ephemeral workspace must not retain state across rounds')
+
+      // 2. Persistent mode: initializes Git workspace and retains memory.json across Round 1 and Round 2 (visits 1 -> 2)
+      const persistentWs = join(root, 'research-workspace')
+      const per1 = runExternalOptimizer(
+        { round: 1, maxProposals: 1, history: [], config: { workspaceMode: 'persistent', workspaceDir: persistentWs } },
+        { agentCommand: [process.execPath, agentScript] }
+      )
+      const per2 = runExternalOptimizer(
+        { round: 2, maxProposals: 1, history: [], config: { workspaceMode: 'persistent', workspaceDir: persistentWs } },
+        { agentCommand: [process.execPath, agentScript] }
+      )
+      assert.equal(per1.proposals[0].name, 'cand-visit-1')
+      assert.equal(per2.proposals[0].name, 'cand-visit-2', 'persistent workspace must retain state across rounds')
+      assert.ok(existsSync(join(persistentWs, '.git')), 'persistent workspace must initialize .git repository')
+      assert.equal(JSON.parse(readFileSync(join(persistentWs, 'memory.json'), 'utf8')).visits, 2)
+    } finally {
+      if (prevDb === undefined) delete process.env.MINISHOP_DB
+      else process.env.MINISHOP_DB = prevDb
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

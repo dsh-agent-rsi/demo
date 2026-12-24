@@ -68,6 +68,7 @@ Options:
   --input-price-per-1m <USD> Custom input price per 1M tokens for --max-cost-usd / preview
   --output-price-per-1m <USD> Custom output price per 1M tokens for --max-cost-usd / preview
   --proposer-cmd <CMD>       External optimizer CLI command (autonomous mode)
+  --workspace-mode <MODE>    Proposer workspace mode: ephemeral (default) | persistent
   --resume                   Resume an existing campaign archive
   --json                     Emit machine-readable JSON output
   --help, -h                 Show this help text`
@@ -102,7 +103,8 @@ function parseArgs(argv) {
     '--max-cost-usd': 'maxCostUsd',
     '--input-price-per-1m': 'inputPricePer1M',
     '--output-price-per-1m': 'outputPricePer1M',
-    '--proposer-cmd': 'proposerCmd'
+    '--proposer-cmd': 'proposerCmd',
+    '--workspace-mode': 'workspaceMode'
   }
   const intKeys = new Set(['repeats', 'maxSteps', 'maxRounds', 'maxCandidates', 'maxReplayCalls', 'maxTotalModelCalls'])
   const floatKeys = new Set(['maxCostUsd', 'inputPricePer1M', 'outputPricePer1M'])
@@ -133,6 +135,9 @@ function parseArgs(argv) {
         }
         opts[key] = n
       } else {
+        if (key === 'workspaceMode' && raw !== 'ephemeral' && raw !== 'persistent') {
+          throw new Error(`Invalid --workspace-mode "${raw}": expected "ephemeral" or "persistent"`)
+        }
         opts[key] = raw
       }
     } else {

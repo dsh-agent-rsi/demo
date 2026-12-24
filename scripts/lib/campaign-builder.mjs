@@ -11,7 +11,8 @@ import {
   PREFLIGHT_CHECK_BIN,
   PROPOSERS_DIR,
   TASKS_PATH,
-  resolveCoreBins
+  resolveCoreBins,
+  resolveResearchWorkspaceDir
 } from './paths.mjs'
 import { estimateCostUsd, hasBillableUsage } from './pricing.mjs'
 import { spawnBin } from './proc.mjs'
@@ -339,7 +340,14 @@ export function buildLiveCampaignConfig({
     proposer: {
       command: [process.execPath, proposerScript],
       maxProposalsPerRound: maxProposalsPerRoundOverride ?? tpl.proposer?.maxProposalsPerRound ?? 2,
-      timeoutMs: tpl.proposer?.timeoutMs ?? 60000
+      timeoutMs: tpl.proposer?.timeoutMs ?? 60000,
+      ...(isAutonomous && options.workspaceMode && {
+        config: {
+          ...(tpl.proposer?.config ?? {}),
+          workspaceMode: options.workspaceMode,
+          ...(options.workspaceMode === 'persistent' && { workspaceDir: resolveResearchWorkspaceDir() })
+        }
+      })
     },
     mutation: {
       ...tpl.mutation,

@@ -11,6 +11,7 @@ export const ROOT_MARKER_KIND = 'dsh-agent-rsi-demo'
 export const KNOWN_RUNTIME_ITEMS = Object.freeze([
   'db',
   'agent-workspace',
+  'research-workspace',
   'runs',
   'latest.json',
   'mock-branches',
@@ -74,10 +75,15 @@ export function ensureDemoRootMarker(rootDir = resolveRuntimeRoot()) {
   return markerPath
 }
 
+export function resolveResearchWorkspaceDir() {
+  return resolve(resolveRuntimeRoot(), 'research-workspace')
+}
+
 export const RUNTIME_ROOT = resolveRuntimeRoot()
 export const DB_DIR = resolve(RUNTIME_ROOT, 'db')
 export const DB_PATH = resolve(DB_DIR, 'minishop.sqlite')
 export const AGENT_WORKSPACE_DIR = resolve(RUNTIME_ROOT, 'agent-workspace')
+export const RESEARCH_WORKSPACE_DIR = resolve(RUNTIME_ROOT, 'research-workspace')
 export const RUNS_DIR = resolve(RUNTIME_ROOT, 'runs')
 export const LATEST_PATH = resolve(RUNTIME_ROOT, 'latest.json')
 
