@@ -9,9 +9,9 @@
 通过 JSON v1 协议将四个核心工具完整串接起来：
 
 - [`@dsh-agent-rsi/replay`](https://github.com/dsh-agent-rsi/replay)（`0.4.0`）：项目级 Git 检查点、分级诊断轨迹与受控 A/B 分叉重放
-- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval)（`0.4.0`）：隔离的只读 SQL 结果评分、`readonly-workspace` 写入门禁、成本核算与统计聚合
+- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval)（`0.4.1`）：隔离的只读 SQL 结果评分、`readonly-workspace` 写入门禁、成本核算与统计聚合
 - [`@dsh-agent-rsi/reader`](https://github.com/dsh-agent-rsi/reader)（`0.3.0`）：XSS 隔离的单文件 HTML 与 Markdown 报告
-- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator)（`0.4.0`）：变更信赖域、不可变 Harness 快照、L0 预检、L1 **Canary** 快速失败筛选、Search/Validation 门禁、v2 追加式账本与 Fresh-Seed Holdout 独立验证
+- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator)（`0.4.1`）：变更信赖域、不可变 Harness 快照、L0 预检、L1 **Canary** 快速失败筛选、Search/Validation 门禁、v2 追加式账本与 Fresh-Seed Holdout 独立验证
 
 环境要求：**Node.js >= 22**（内置 `node:sqlite`，零原生编译依赖）和 **Git**，支持 **Linux / macOS / Windows**。
 

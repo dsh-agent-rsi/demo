@@ -9,9 +9,9 @@ The fifth core repository of [`dsh-agent-rsi`](https://github.com/dsh-agent-rsi)
 Unlike the [static offline demo](https://github.com/dsh-agent-rsi/dsh-agent-rsi.github.io/tree/main/examples/offline-rsi-demo) (which replays pre-recorded JSON fixtures through `eval` and `reader`), this repository wires together all four core tools over JSON v1:
 
 - [`@dsh-agent-rsi/replay`](https://github.com/dsh-agent-rsi/replay) (`0.4.0`) — project-scoped Git checkpoints, graded diagnostic inspection & controlled A/B forks
-- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval) (`0.4.0`) — isolated deterministic SQL result grading, `readonly-workspace` diff gate, cost accounting & statistical aggregation
+- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval) (`0.4.1`) — isolated deterministic SQL result grading, `readonly-workspace` diff gate, cost accounting & statistical aggregation
 - [`@dsh-agent-rsi/reader`](https://github.com/dsh-agent-rsi/reader) (`0.3.0`) — XSS-isolated HTML & Markdown reports
-- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator) (`0.4.0`) — trust-region mutation budgets, immutable harness snapshots, L0 preflight, L1 **Canary** fast-fail screening, Search/Validation gating, v2 append-only ledger & Fresh-Seed Holdout verification
+- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator) (`0.4.1`) — trust-region mutation budgets, immutable harness snapshots, L0 preflight, L1 **Canary** fast-fail screening, Search/Validation gating, v2 append-only ledger & Fresh-Seed Holdout verification
 
 Requires **Node.js >= 22** (built-in `node:sqlite`, zero native C++ build steps) and **Git**. Works on **Linux, macOS, and Windows**.
 

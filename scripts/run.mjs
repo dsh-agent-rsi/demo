@@ -328,6 +328,10 @@ function summarizeRun({
   budgetSummary,
   models = null
 }) {
+  const resolveHoldoutPath = p => (typeof p === 'string' && p.trim())
+    ? (isAbsolute(p) ? p : resolve(archiveDir, p.replaceAll('\\', '/')))
+    : null
+
   const holdout = holdoutVerification
     ? {
         status: holdoutVerification.status,
@@ -335,9 +339,9 @@ function summarizeRun({
         baselineMetrics: holdoutVerification.baselineMetrics ?? null,
         candidateMetrics: holdoutVerification.metrics ?? holdoutVerification.candidateMetrics ?? null,
         reason: holdoutVerification.reason ?? null,
-        reportPath: holdoutVerification.reportPath ?? null
+        reportPath: resolveHoldoutPath(holdoutVerification.reportPath)
       }
-    : (state.holdout ?? null)
+    : (state.holdout ? { ...state.holdout, reportPath: resolveHoldoutPath(state.holdout.reportPath) } : null)
 
   const outcome = buildExperimentOutcome(state, holdout, { budgetSummary })
 
@@ -1294,7 +1298,10 @@ function runExport(opts) {
 
   let portableHoldout = sourceSummary?.holdout ?? null
   if (portableHoldout?.reportPath) {
-    const relHoldout = relative(sourceRunDir, portableHoldout.reportPath).replaceAll('\\', '/')
+    const absHoldout = isAbsolute(portableHoldout.reportPath)
+      ? portableHoldout.reportPath
+      : resolve(srcArchive, portableHoldout.reportPath.replaceAll('\\', '/'))
+    const relHoldout = relative(sourceRunDir, absHoldout).replaceAll('\\', '/')
     if (relHoldout && !relHoldout.startsWith('..') && !isAbsolute(relHoldout)) {
       portableHoldout = { ...portableHoldout, reportPath: relHoldout }
     }

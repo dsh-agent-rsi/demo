@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-24
+
 ### Added
 - `npm run export` (`scripts/run.mjs export --out <DIR> [--mode <MODE>] [--run-id <ID>] [--force]`) to copy a run's `reports/`, `archive/` (excluding `wt/`), and metadata into a persistent directory with portable relative links and traversal/overlap/non-empty guards.
 - Per-run directory isolation under `.demo/runs/<mode>/<runId>/` with `--run-id <ID>` and `--mode <MODE>` flags (`scripts/lib/paths.mjs`).
@@ -16,11 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Model provenance tracking (`recordSource`, `evaluateSource`, `recordObserved`, `evaluateObserved`: `'observed' | 'inferred' | 'unknown'`) in `scripts/lib/campaign-builder.mjs`.
 
 ### Changed
+- Upgraded `@dsh-agent-rsi/eval` to `0.4.1` and `@dsh-agent-rsi/orchestrator` to `0.4.1` (keeping `@dsh-agent-rsi/replay@0.4.0` and `@dsh-agent-rsi/reader@0.3.0`).
 - `scripts/doctor.mjs` now separates `commandAvailability`, `credentialHints` (existence-only checks including `.credentials.yaml`, `.credentials.yml`, `credentials.*`, `auth.json`, `account.json`, and `settings.yaml` without reading secrets), and `authCheck` (`--verify-auth` clearly labeled as `cli_probe_only` / `dsh --help` only); table header updated from `Provider` to `CredHint`.
 - `scripts/lib/progress.mjs` renders `Run ID`, separate `Validation passed` and `Final selected` (`selectionReason`), accurate `Skipped (<holdoutSkipReason>): <holdoutSkipMessage>`, `Paired Δ` when present, `(inferred)` model labels, missing telemetry field counts, and relative POSIX report links instead of runtime absolute paths.
 - Single-sourced CLI help version from `package.json` and documented that `maxModelCallsUpperBound` in `scripts/lib/pricing.mjs` assumes `maxSteps` for record arms even though `dsh-replay record` ignores `--max-steps`.
 
 ### Fixed
+- Resolved both absolute (`orchestrator@0.4.0`) and archive-relative (`orchestrator@0.4.1`) `holdout.reportPath` values against `archiveDir` in `summarizeRun` and `runExport` (`scripts/run.mjs`) so exported `summary.json` links remain portable.
 - Fixed multi-candidate budget loop premature stop by recomputing per-candidate replay requirements (`computeCandidateReplayRequirements`, accounting for canary reuse, Search, Validation, and Holdout reserve) between rounds and inspecting `orchestrator`'s `budgetExhaustedDimension === 'maxReplayCalls'` (with fallback for `orchestrator@0.4.0`).
 - Restricted deterministic proposer 100% pass-rate early stop (`isEligibleForPerfectEarlyStop`) to eligible, validation-passing candidates so validation-rejected candidates can no longer terminate search prematurely.
 - Fixed outcome reporting when `bestId === 'seed'` with admitted candidate(s) to report `overall: 'maintained'` with tie-break `selectionReason: 'seed_preferred_over_admitted'` and `holdoutSkipReason: 'seed_preferred'` instead of `inconclusive` / "no candidate passed".

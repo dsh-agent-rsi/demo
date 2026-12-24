@@ -1,6 +1,6 @@
 {
   "name": "@dsh-agent-rsi/demo",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Interactive first-run Agent Harness RSI demo on MiniShop SQLite across offline, quick, minimal, and autonomous modes using DSH Replay, Eval, Reader, and Orchestrator.",
   "type": "module",
   "bin": {
@@ -21,8 +21,8 @@
     "scripts/"
   ],
   "dependencies": {
-    "@dsh-agent-rsi/eval": "0.4.0",
-    "@dsh-agent-rsi/orchestrator": "0.4.0",
+    "@dsh-agent-rsi/eval": "0.4.1",
+    "@dsh-agent-rsi/orchestrator": "0.4.1",
     "@dsh-agent-rsi/reader": "0.3.0",
     "@dsh-agent-rsi/replay": "0.4.0",
     "yaml": "^2.8.0"
