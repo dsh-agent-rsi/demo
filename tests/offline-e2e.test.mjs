@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -95,19 +95,81 @@ test('offline end-to-end flow verifies doctor, orchestrator, holdout, reports, w
     const reportOut = JSON.parse(runNode('scripts/run.mjs', ['report', '--json']))
     assert.equal(reportOut.bestCandidateId, 'candidate-b-semantic-verify')
 
-    // Verify offline --quick completes cleanly with 2/1/1 split and honest verdict.
+    // Verify offline --quick completes cleanly with 2/1/1 split and honest verdict without overwriting the first run.
     const quickSummary = JSON.parse(runNode('scripts/run.mjs', ['offline', '--quick', '--json']))
     assert.equal(quickSummary.quick, true)
+    assert.ok(summary.runId && quickSummary.runId)
+    assert.notEqual(summary.runId, quickSummary.runId)
+    assert.notEqual(summary.runDir, quickSummary.runDir)
+    assert.equal(existsSync(summary.archiveDir), true, 'prior run archive must survive subsequent rerun of same mode')
     assert.deepEqual(quickSummary.splits, { search: 2, validation: 1, holdout: 1 })
     assert.equal(quickSummary.dbIntegrity.verified, true)
     assert.equal(quickSummary.outcome.search, 'improved')
     assert.equal(quickSummary.outcome.validation, 'rejected')
     assert.equal(quickSummary.outcome.overall, 'maintained')
-  } finally {
-    rmSync(linkDir, { recursive: true, force: true })
-    // Remove test sibling marker so reset cleanly removes the empty .demo root too.
+
+    // Export the first full offline run, reset .demo completely, and verify all relative links resolve.
+    const exportDir = join(linkDir, 'exported-run')
+    const exported = JSON.parse(runNode('scripts/run.mjs', ['export', '--mode', 'offline', '--run-id', summary.runId, '--out', exportDir, '--json']))
+    assert.equal(exported.runId, summary.runId)
+    assert.ok(existsSync(join(exportDir, 'reports', 'demo-summary.html')))
+    assert.ok(existsSync(join(exportDir, 'reports', 'demo-summary.md')))
+    assert.ok(existsSync(join(exportDir, 'archive', 'summary.md')))
+    assert.equal(existsSync(join(exportDir, 'archive', 'wt')), false, 'transient wt/ should be excluded from export')
+
+    const expSummary = JSON.parse(readFileSync(join(exportDir, 'summary.json'), 'utf8'))
+    assert.equal(expSummary.archiveDir, 'archive')
+    assert.equal(expSummary.runDir, '.')
+    assert.equal(JSON.stringify(expSummary).includes(RUNTIME_ROOT), false, 'exported summary.json must not contain deleted RUNTIME_ROOT paths (including holdout.reportPath)')
+    assert.equal(expSummary.reportFiles.every(p => !p.includes(RUNTIME_ROOT) && existsSync(join(exportDir, p))), true)
+    if (expSummary.holdout?.reportPath) {
+      assert.equal(existsSync(join(exportDir, expSummary.holdout.reportPath)), true)
+    }
+
+    // Export boundary checks: reject --mode traversal, non-empty --out without --force, allow --force, reject overlap.
+    const runNodeRaw = (scriptRel, args) => spawnSync(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', scriptRel, ...args],
+      { cwd: DEMO_ROOT, encoding: 'utf8' }
+    )
+    const badMode = runNodeRaw('scripts/run.mjs', ['export', '--mode', '../../etc', '--run-id', 'x', '--out', join(linkDir, 'bad-mode'), '--json'])
+    assert.notEqual(badMode.status, 0)
+    assert.match(JSON.parse(badMode.stdout).error.message, /Invalid --mode/i)
+    const nonEmpty = runNodeRaw('scripts/run.mjs', ['export', '--mode', 'offline', '--run-id', summary.runId, '--out', exportDir, '--json'])
+    assert.notEqual(nonEmpty.status, 0)
+    assert.match(JSON.parse(nonEmpty.stdout).error.message, /non-empty/i)
+    const overlap = runNodeRaw('scripts/run.mjs', ['export', '--mode', 'offline', '--run-id', summary.runId, '--out', summary.runDir, '--force', '--json'])
+    assert.notEqual(overlap.status, 0)
+    assert.match(JSON.parse(overlap.stdout).error.message, /overlaps/i)
+    const forcedExport = JSON.parse(runNode('scripts/run.mjs', ['export', '--mode', 'offline', '--run-id', summary.runId, '--out', exportDir, '--force', '--json']))
+    assert.equal(forcedExport.runId, summary.runId)
+
     rmSync(join(RUNTIME_ROOT, 'runs', 'minimal'), { recursive: true, force: true })
     runNode('scripts/reset.mjs', ['--json'])
     assert.equal(existsSync(RUNTIME_ROOT), false)
+
+    const expMd = readFileSync(join(exportDir, 'reports', 'demo-summary.md'), 'utf8')
+    const expHtml = readFileSync(join(exportDir, 'reports', 'demo-summary.html'), 'utf8')
+    assert.equal(expMd.includes(RUNTIME_ROOT), false, 'exported markdown must not embed runtime absolute paths')
+    assert.equal(expHtml.includes(RUNTIME_ROOT), false, 'exported html must not embed runtime absolute paths')
+
+    const mdLinks = [...expMd.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map(m => m[1])
+    assert.ok(mdLinks.length >= 3)
+    for (const rel of mdLinks) {
+      assert.equal(existsSync(join(exportDir, 'reports', rel)), true, `missing relative markdown link target: ${rel}`)
+    }
+    const htmlLinks = [...expHtml.matchAll(/href="([^"]+)"/g)].map(m => m[1])
+    assert.ok(htmlLinks.length >= 3)
+    for (const rel of htmlLinks) {
+      assert.equal(existsSync(join(exportDir, 'reports', rel)), true, `missing relative html link target: ${rel}`)
+    }
+  } finally {
+    rmSync(linkDir, { recursive: true, force: true })
+    // Remove test sibling marker if still present so reset cleanly removes the empty .demo root too.
+    if (existsSync(RUNTIME_ROOT)) {
+      rmSync(join(RUNTIME_ROOT, 'runs', 'minimal'), { recursive: true, force: true })
+      runNode('scripts/reset.mjs', ['--json'])
+      assert.equal(existsSync(RUNTIME_ROOT), false)
+    }
   }
 })

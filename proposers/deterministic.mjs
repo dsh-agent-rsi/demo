@@ -54,6 +54,16 @@ function loadFailureCategories(payload) {
   return categories
 }
 
+function isEligibleForPerfectEarlyStop(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  if (entry.canonicalEligible === false) return false
+  if (entry.validation && entry.validation.status !== 'admitted') return false
+  if (entry.status !== undefined) {
+    return entry.status === 'seed' || entry.status === 'admitted'
+  }
+  return entry.id === 'seed'
+}
+
 export function proposeDeterministic(payload) {
   const maxProposals = Number.isSafeInteger(payload?.maxProposals) && payload.maxProposals > 0
     ? payload.maxProposals
@@ -61,20 +71,29 @@ export function proposeDeterministic(payload) {
   const history = Array.isArray(payload?.history) ? payload.history : []
   const triedNames = new Set(history.map(h => h?.id ?? h?.name).filter(Boolean))
 
-  // Stop early if the current best/parent already achieved a clean 100% pass rate on Search.
-  const latestPassRate = history.reduce((best, h) => {
-    const pr = h?.metrics?.passRate
-    const errs = h?.metrics?.errorCount ?? 0
-    if (typeof pr === 'number' && Number.isFinite(pr) && errs === 0) {
-      return Math.max(best, pr)
-    }
-    return best
-  }, -1)
-  if (latestPassRate >= 1) {
-    return {
-      proposals: [],
-      stop: true,
-      reason: 'Search split already reached 100% pass rate with zero evaluation errors.'
+  const stopOnPerfect =
+    payload?.config?.stopOnPerfectPassRate !== false &&
+    process.env.DSH_DEMO_STOP_ON_PERFECT !== '0' &&
+    process.env.DSH_DEMO_STOP_ON_PERFECT !== 'false'
+
+  // Stop early only if an eligible/validation-passing candidate already achieved a clean 100% pass rate on Search.
+  if (stopOnPerfect) {
+    const latestPassRate = history
+      .filter(isEligibleForPerfectEarlyStop)
+      .reduce((best, h) => {
+        const pr = h?.metrics?.passRate
+        const errs = h?.metrics?.errorCount ?? 0
+        if (typeof pr === 'number' && Number.isFinite(pr) && errs === 0) {
+          return Math.max(best, pr)
+        }
+        return best
+      }, -1)
+    if (latestPassRate >= 1) {
+      return {
+        proposals: [],
+        stop: true,
+        reason: 'Search split already reached 100% pass rate with zero evaluation errors.'
+      }
     }
   }
 

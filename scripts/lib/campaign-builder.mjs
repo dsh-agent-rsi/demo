@@ -113,9 +113,39 @@ export function inspectGitWorkspaceDiff(workspaceDir) {
   }
 }
 
+export const USAGE_TOKEN_FIELDS = Object.freeze([
+  'inputTokens',
+  'cacheReadTokens',
+  'cacheWriteTokens',
+  'outputTokens',
+  'reasoningTokens'
+])
+
+export function createRecordBudget() {
+  return {
+    arms: 0,
+    armsWithUsage: 0,
+    armsMissingUsage: 0,
+    modelCalls: 0,
+    usage: Object.fromEntries(USAGE_TOKEN_FIELDS.map(k => [k, null])),
+    usageMissingCounts: Object.fromEntries(USAGE_TOKEN_FIELDS.map(k => [k, 0]))
+  }
+}
+
+function recordArmUsage(usageTotals, missingCounts, usage) {
+  for (const k of USAGE_TOKEN_FIELDS) {
+    const v = usage && typeof usage === 'object' ? usage[k] : undefined
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      usageTotals[k] = (usageTotals[k] ?? 0) + v
+    } else if (missingCounts) {
+      missingCounts[k] = (missingCounts[k] ?? 0) + 1
+    }
+  }
+}
+
 function addUsageTotals(acc, usage) {
   if (!usage || typeof usage !== 'object') return
-  for (const k of ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens']) {
+  for (const k of USAGE_TOKEN_FIELDS) {
     if (typeof usage[k] === 'number' && Number.isFinite(usage[k])) {
       acc[k] = (acc[k] ?? 0) + usage[k]
     }
@@ -227,15 +257,28 @@ export function recordTasks({
     if (budgetState) {
       budgetState.modelCalls += recordedCalls
       budgetState.arms += 1
+      if (!budgetState.usageMissingCounts) {
+        budgetState.usageMissingCounts = Object.fromEntries(USAGE_TOKEN_FIELDS.map(k => [k, 0]))
+      }
+      if (!budgetState.usage) {
+        budgetState.usage = Object.fromEntries(USAGE_TOKEN_FIELDS.map(k => [k, null]))
+      }
+      recordArmUsage(budgetState.usage, budgetState.usageMissingCounts, res.usage)
       if (hasUsage) {
         budgetState.armsWithUsage = (budgetState.armsWithUsage ?? 0) + 1
-        addUsageTotals(budgetState.usage, res.usage)
       } else {
         budgetState.armsMissingUsage = (budgetState.armsMissingUsage ?? 0) + 1
       }
     }
 
-    const observedModel = res.model?.model ?? (modelOverrideApplied === true ? (model ?? (account ? 'deepseek-flash' : null)) : (account ? 'deepseek-flash' : null))
+    const observedFromReplay = typeof res.model?.model === 'string' && res.model.model.trim()
+      ? res.model.model.trim()
+      : null
+    const inferredModel = modelOverrideApplied === true
+      ? (model ?? (account ? 'deepseek-flash' : null))
+      : (account ? 'deepseek-flash' : null)
+    const observedModel = observedFromReplay ?? inferredModel
+    const modelSource = observedFromReplay ? 'observed' : (inferredModel ? 'inferred' : 'unknown')
     records.push({
       taskId: task.id,
       split: task.split,
@@ -248,6 +291,7 @@ export function recordTasks({
       modelCalls: recordedCalls,
       hasUsage,
       model: observedModel,
+      modelSource,
       modelOverrideApplied,
       ...(res.usage && { usage: res.usage })
     })
@@ -341,11 +385,14 @@ export function buildLiveCampaignConfig({
       command: [process.execPath, proposerScript],
       maxProposalsPerRound: maxProposalsPerRoundOverride ?? tpl.proposer?.maxProposalsPerRound ?? 2,
       timeoutMs: tpl.proposer?.timeoutMs ?? 60000,
-      ...(isAutonomous && options.workspaceMode && {
+      ...((isAutonomous && options.workspaceMode || options.stopOnPerfect === false) && {
         config: {
           ...(tpl.proposer?.config ?? {}),
-          workspaceMode: options.workspaceMode,
-          ...(options.workspaceMode === 'persistent' && { workspaceDir: resolveResearchWorkspaceDir() })
+          ...(isAutonomous && options.workspaceMode && {
+            workspaceMode: options.workspaceMode,
+            ...(options.workspaceMode === 'persistent' && { workspaceDir: resolveResearchWorkspaceDir() })
+          }),
+          ...(options.stopOnPerfect === false && { stopOnPerfectPassRate: false })
         }
       })
     },
@@ -428,21 +475,15 @@ export function buildHoldoutConfig({ project, holdoutRecords, outPath, templateM
 }
 
 export function rehydrateRecordBudget(records, maxStepsHint = 6) {
-  const budget = {
-    arms: 0,
-    armsWithUsage: 0,
-    armsMissingUsage: 0,
-    modelCalls: 0,
-    usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 }
-  }
+  const budget = createRecordBudget()
   for (const rec of records ?? []) {
     budget.arms += 1
     budget.modelCalls += typeof rec?.modelCalls === 'number' && Number.isFinite(rec.modelCalls)
       ? rec.modelCalls
       : maxStepsHint
+    recordArmUsage(budget.usage, budget.usageMissingCounts, rec?.usage)
     if (hasBillableUsage(rec?.usage)) {
       budget.armsWithUsage += 1
-      addUsageTotals(budget.usage, rec.usage)
     } else {
       budget.armsMissingUsage += 1
     }
@@ -464,6 +505,65 @@ export function updateCampaignBudget(campaignPath, options = {}, { remainingRepl
   }
   writeFileSync(campaignPath, stringifyYaml(cfg), 'utf8')
   return cfg
+}
+
+export function computeCandidateReplayRequirements(cfgOrPath, { repeats = 1, maxSteps = 6 } = {}) {
+  const cfg = typeof cfgOrPath === 'string'
+    ? parseYaml(readFileSync(cfgOrPath, 'utf8'))
+    : cfgOrPath
+  const defaultPerReplay = 2 * repeats * maxSteps
+  if (!Array.isArray(cfg?.tasks) || cfg.tasks.length === 0) {
+    return {
+      requiredReplayCalls: 1,
+      holdoutReserve: 0,
+      requiredModelCalls: defaultPerReplay,
+      maxCallsPerReplay: defaultPerReplay,
+      canaryReusedInFull: false
+    }
+  }
+  const cfgRepeats = Number.isSafeInteger(cfg.repeats) && cfg.repeats > 0 ? cfg.repeats : repeats
+  const taskById = new Map(cfg.tasks.map(t => [t.id, t]))
+  const canaryRepeats = Number.isSafeInteger(cfg.canary?.repeats) && cfg.canary.repeats > 0 ? cfg.canary.repeats : 1
+  const canaryReusedInFull = Boolean(cfg.canary && canaryRepeats === cfgRepeats)
+  const canaryExtraTasks = (cfg.canary && !canaryReusedInFull && Array.isArray(cfg.canary.tasks))
+    ? cfg.canary.tasks
+    : []
+  const valTasks = Array.isArray(cfg.validation?.tasks) ? cfg.validation.tasks : []
+  const valRepeats = Number.isSafeInteger(cfg.validation?.repeats) && cfg.validation.repeats > 0 ? cfg.validation.repeats : cfgRepeats
+  const holdoutTasks = Array.isArray(cfg.holdout?.tasks) ? cfg.holdout.tasks : []
+  const holdoutRepeats = Number.isSafeInteger(cfg.holdout?.repeats) && cfg.holdout.repeats > 0 ? cfg.holdout.repeats : 1
+
+  const taskCalls = (t, reps) => 2 * reps * (Number.isSafeInteger(t?.maxSteps) && t.maxSteps > 0 ? t.maxSteps : maxSteps)
+  let maxCallsPerReplay = defaultPerReplay
+
+  const searchCalls = cfg.tasks.reduce((sum, t) => {
+    const c = taskCalls(t, cfgRepeats)
+    if (c > maxCallsPerReplay) maxCallsPerReplay = c
+    return sum + c
+  }, 0)
+  const canaryExtraCalls = canaryExtraTasks.reduce((sum, id) => {
+    const c = taskCalls(taskById.get(id), canaryRepeats)
+    if (c > maxCallsPerReplay) maxCallsPerReplay = c
+    return sum + c
+  }, 0)
+  const valCalls = valTasks.reduce((sum, t) => {
+    const c = taskCalls(t, valRepeats)
+    if (c > maxCallsPerReplay) maxCallsPerReplay = c
+    return sum + c
+  }, 0)
+  const holdoutCalls = holdoutTasks.reduce((sum, t) => {
+    const c = taskCalls(t, holdoutRepeats)
+    if (c > maxCallsPerReplay) maxCallsPerReplay = c
+    return sum + c
+  }, 0)
+
+  return {
+    requiredReplayCalls: cfg.tasks.length + canaryExtraTasks.length + valTasks.length,
+    holdoutReserve: holdoutTasks.length,
+    requiredModelCalls: searchCalls + canaryExtraCalls + valCalls + holdoutCalls,
+    maxCallsPerReplay,
+    canaryReusedInFull
+  }
 }
 
 export function analyzeSearchRecords({ records, dbPath, env = {} }) {
@@ -524,18 +624,13 @@ export function tallyArchiveUsage(archiveDir) {
   let armsWithUsage = 0
   let armsMissingUsage = 0
   let modelCalls = 0
-  const usage = {
-    inputTokens: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    outputTokens: 0,
-    reasoningTokens: 0
-  }
+  const usage = Object.fromEntries(USAGE_TOKEN_FIELDS.map(k => [k, null]))
+  const usageMissingCounts = Object.fromEntries(USAGE_TOKEN_FIELDS.map(k => [k, 0]))
   const candRoot = join(archiveDir, 'candidates')
-  if (!existsSync(candRoot)) return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage }
+  if (!existsSync(candRoot)) return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage, usageMissingCounts }
 
   const statePath = join(archiveDir, 'state.json')
-  if (!existsSync(statePath)) return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage }
+  if (!existsSync(statePath)) return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage, usageMissingCounts }
   const state = JSON.parse(readFileSync(statePath, 'utf8'))
 
   const collectFromReplay = filePath => {
@@ -547,9 +642,9 @@ export function tallyArchiveUsage(archiveDir) {
         if (typeof arm.modelCalls === 'number' && Number.isFinite(arm.modelCalls)) {
           modelCalls += arm.modelCalls
         }
+        recordArmUsage(usage, usageMissingCounts, arm.usage)
         if (hasBillableUsage(arm.usage)) {
           armsWithUsage += 1
-          addUsageTotals(usage, arm.usage)
         } else {
           armsMissingUsage += 1
         }
@@ -581,7 +676,7 @@ export function tallyArchiveUsage(archiveDir) {
     }
   }
 
-  return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage }
+  return { arms, armsWithUsage, armsMissingUsage, modelCalls, usage, usageMissingCounts }
 }
 
 function readDirSafe(dir) {
@@ -674,12 +769,13 @@ export function extractObservedModels({ recordList = [], archiveDir = null, requ
   const recModels = new Set()
   let overrideApplied = null
   for (const r of recordList ?? []) {
-    if (r?.model) recModels.add(r.model)
+    if (r?.model && r?.modelSource !== 'inferred') recModels.add(r.model)
     if (r?.modelOverrideApplied === false) overrideApplied = false
     else if (r?.modelOverrideApplied === true && overrideApplied === null) overrideApplied = true
   }
 
   const evalModels = new Set()
+  const evalVariantModels = new Set()
   if (archiveDir && existsSync(join(archiveDir, 'state.json'))) {
     try {
       const state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
@@ -689,8 +785,10 @@ export function extractObservedModels({ recordList = [], archiveDir = null, requ
         try {
           const data = JSON.parse(readFileSync(filePath, 'utf8'))
           for (const arm of data.arms ?? []) {
-            const m = arm?.model?.model ?? arm?.variant?.model ?? null
-            if (typeof m === 'string' && m.trim()) evalModels.add(m.trim())
+            const obs = typeof arm?.model === 'string' ? arm.model : arm?.model?.model
+            if (typeof obs === 'string' && obs.trim()) evalModels.add(obs.trim())
+            const req = arm?.variant?.model
+            if (typeof req === 'string' && req.trim()) evalVariantModels.add(req.trim())
           }
         } catch { /* ignore */ }
       }
@@ -702,25 +800,41 @@ export function extractObservedModels({ recordList = [], archiveDir = null, requ
           for (const tid of readDirSafe(stageDir)) scanReplay(join(stageDir, tid, 'replay-compare.json'))
         }
       }
+      const holdoutRoot = join(archiveDir, 'holdout')
+      if (existsSync(holdoutRoot)) {
+        for (const cid of readDirSafe(holdoutRoot)) {
+          const hTasks = join(holdoutRoot, cid, 'tasks')
+          if (!existsSync(hTasks)) continue
+          for (const tid of readDirSafe(hTasks)) scanReplay(join(hTasks, tid, 'replay-compare.json'))
+        }
+      }
     } catch { /* ignore */ }
   }
 
   const fallbackRecordModel = overrideApplied === false
     ? (account ? 'deepseek-flash' : 'default (override unsupported)')
     : (requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null)))
-  const recordModel = recModels.size > 0
-    ? [...recModels].join(', ')
-    : fallbackRecordModel
-  const evalModel = evalModels.size > 0
-    ? [...evalModels].join(', ')
-    : (requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null)))
-  const aligned = (recModels.size > 0 && evalModels.size > 0)
+  const variantFallback = evalVariantModels.size > 0 ? [...evalVariantModels].join(', ') : null
+  const fallbackEvalModel = variantFallback ?? requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null))
+
+  const recordObserved = recModels.size > 0
+  const evaluateObserved = evalModels.size > 0
+  const recordModel = recordObserved ? [...recModels].join(', ') : fallbackRecordModel
+  const evalModel = evaluateObserved ? [...evalModels].join(', ') : fallbackEvalModel
+  const recordSource = recordObserved ? 'observed' : (recordModel ? 'inferred' : 'unknown')
+  const evaluateSource = evaluateObserved ? 'observed' : (evalModel ? 'inferred' : 'unknown')
+
+  const aligned = (recordObserved && evaluateObserved)
     ? (recModels.size === 1 && evalModels.size === 1 && [...recModels][0] === [...evalModels][0])
-    : (overrideApplied === false ? false : (recordModel && evalModel ? recordModel === evalModel : null))
+    : (overrideApplied === false ? false : null)
 
   return {
     record: recordModel,
     evaluate: evalModel,
+    recordSource,
+    evaluateSource,
+    recordObserved,
+    evaluateObserved,
     aligned,
     recordOverrideApplied: overrideApplied
   }
@@ -737,13 +851,35 @@ export function computeCombinedBudgetSummary({ recordBudget, archiveDir, propose
   const armsMissingUsage = recordMissingUsage + archiveUsage.armsMissingUsage
   const totalModelCalls = (recordBudget?.modelCalls ?? 0) + archiveUsage.modelCalls
 
-  const usage = {
-    inputTokens: (recordBudget?.usage?.inputTokens ?? 0) + archiveUsage.usage.inputTokens,
-    cacheReadTokens: (recordBudget?.usage?.cacheReadTokens ?? 0) + archiveUsage.usage.cacheReadTokens,
-    cacheWriteTokens: (recordBudget?.usage?.cacheWriteTokens ?? 0) + archiveUsage.usage.cacheWriteTokens,
-    outputTokens: (recordBudget?.usage?.outputTokens ?? 0) + archiveUsage.usage.outputTokens,
-    reasoningTokens: (recordBudget?.usage?.reasoningTokens ?? 0) + archiveUsage.usage.reasoningTokens
+  const recordMissing = {}
+  const usageMissingCounts = {}
+  const usage = {}
+  for (const k of USAGE_TOKEN_FIELDS) {
+    if (recordBudget?.usageMissingCounts && typeof recordBudget.usageMissingCounts[k] === 'number') {
+      recordMissing[k] = recordBudget.usageMissingCounts[k]
+    } else if (recordArms === 0) {
+      recordMissing[k] = 0
+    } else if (typeof recordBudget?.usage?.[k] === 'number' && Number.isFinite(recordBudget.usage[k])) {
+      recordMissing[k] = recordMissingUsage
+    } else {
+      recordMissing[k] = recordArms
+    }
+    usageMissingCounts[k] = recordMissing[k] + (archiveUsage.usageMissingCounts?.[k] ?? 0)
+    if (totalArms === 0 || usageMissingCounts[k] >= totalArms) {
+      usage[k] = null
+    } else {
+      const recVal = typeof recordBudget?.usage?.[k] === 'number' && Number.isFinite(recordBudget.usage[k]) ? recordBudget.usage[k] : 0
+      const archVal = typeof archiveUsage.usage?.[k] === 'number' && Number.isFinite(archiveUsage.usage[k]) ? archiveUsage.usage[k] : 0
+      usage[k] = recVal + archVal
+    }
   }
+
+  const billableUsageComplete = totalArms === 0 || armsMissingUsage === 0
+  const telemetryComplete = totalArms === 0 || (
+    armsMissingUsage === 0 &&
+    USAGE_TOKEN_FIELDS.every(k => usageMissingCounts[k] === 0)
+  )
+  const usageComplete = telemetryComplete
 
   let replayCostKnown = false
   let replayEstimatedUsd = null
@@ -792,7 +928,10 @@ export function computeCombinedBudgetSummary({ recordBudget, archiveDir, propose
     totalArms,
     armsWithUsage,
     armsMissingUsage,
-    usageComplete: totalArms === 0 || armsMissingUsage === 0,
+    billableUsageComplete,
+    telemetryComplete,
+    usageComplete,
+    usageMissingCounts,
     totalModelCalls,
     usage: armsWithUsage > 0 ? usage : null,
     estimatedCostUsd,
@@ -803,6 +942,10 @@ export function computeCombinedBudgetSummary({ recordBudget, archiveDir, propose
       totalArms,
       armsWithUsage,
       armsMissingUsage,
+      billableUsageComplete,
+      telemetryComplete,
+      usageComplete,
+      usageMissingCounts,
       modelCalls: totalModelCalls,
       estimatedCostUsd: replayEstimatedUsd,
       knownCostUsd: replayKnownUsd,

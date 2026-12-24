@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -132,6 +133,57 @@ export function resolveCoreBins() {
   }
 }
 
-export function runDirFor(mode) {
-  return resolve(RUNS_DIR, mode)
+const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+export const DEMO_MODES = Object.freeze(['offline', 'quick', 'minimal', 'autonomous'])
+
+export function validateMode(mode) {
+  if (typeof mode !== 'string' || !DEMO_MODES.includes(mode)) {
+    throw new Error(`Invalid --mode "${String(mode)}": expected one of ${DEMO_MODES.join(', ')}`)
+  }
+  return mode
+}
+
+export function validateRunId(runId) {
+  if (typeof runId !== 'string' || !RUN_ID_RE.test(runId) || runId === '.' || runId === '..') {
+    throw new Error(`Invalid --run-id "${String(runId)}": must match ${RUN_ID_RE}`)
+  }
+  return runId
+}
+
+export function generateRunId(now = new Date()) {
+  const pad = (n, len = 2) => String(n).padStart(len, '0')
+  const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`
+  return `${stamp}-${randomBytes(2).toString('hex')}`
+}
+
+export function runDirFor(mode, runId = null) {
+  const validMode = validateMode(mode)
+  return runId ? resolve(RUNS_DIR, validMode, validateRunId(runId)) : resolve(RUNS_DIR, validMode)
+}
+
+export function modeLatestRunPath(mode) {
+  return resolve(RUNS_DIR, validateMode(mode), 'latest-run.json')
+}
+
+export function resolveLatestRunDir(mode) {
+  const validMode = validateMode(mode)
+  const pointerPath = modeLatestRunPath(validMode)
+  if (existsSync(pointerPath)) {
+    try {
+      const pointer = JSON.parse(readFileSync(pointerPath, 'utf8'))
+      if (pointer?.runId && RUN_ID_RE.test(pointer.runId)) {
+        const candidate = runDirFor(validMode, pointer.runId)
+        if (existsSync(candidate)) {
+          return { runId: pointer.runId, runDir: candidate }
+        }
+      }
+    } catch {
+      // Fall through to legacy flat layout check.
+    }
+  }
+  const legacyDir = runDirFor(validMode)
+  if (existsSync(join(legacyDir, 'archive', 'state.json'))) {
+    return { runId: null, runDir: legacyDir }
+  }
+  return null
 }

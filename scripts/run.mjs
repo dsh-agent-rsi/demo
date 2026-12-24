@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { formatDoctorText, runDoctor } from './doctor.mjs'
 import { resetDemo } from './reset.mjs'
 import {
   analyzeSearchRecords,
   buildHoldoutConfig,
   buildLiveCampaignConfig,
+  computeCandidateReplayRequirements,
   computeCombinedBudgetSummary,
+  createRecordBudget,
   extractObservedModels,
   loadTasks,
   loadTemplate,
@@ -23,16 +25,23 @@ import {
   DEMO_ROOT,
   LATEST_PATH,
   MOCK_REPLAY_BIN,
+  generateRunId,
   isDirectRun,
+  modeLatestRunPath,
   resolveCoreBins,
+  resolveLatestRunDir,
   resolveRuntimeRoot,
-  runDirFor
+  runDirFor,
+  validateMode,
+  validateRunId
 } from './lib/paths.mjs'
 import { buildDryRunPlan, estimateCostUsd, resolveModelRates } from './lib/pricing.mjs'
 import { writeDemoReports } from './lib/progress.mjs'
 import { chmodTreeWritable, computeDbFileCanonicalHash, ensureDemoRootMarker, prepareEnvironment } from './lib/workspace.mjs'
 
-const HELP = `dsh-demo (dsh-rsi-demo) 0.2.0
+const PKG_VERSION = JSON.parse(readFileSync(join(DEMO_ROOT, 'package.json'), 'utf8')).version
+
+const HELP = `dsh-demo (dsh-rsi-demo) ${PKG_VERSION}
 Interactive Agent Harness RSI demo on MiniShop SQLite.
 
 Usage:
@@ -44,6 +53,7 @@ Commands:
   minimal      Full MiniShop live RSI experiment using built-in L1 proposer (preview by default; pass --live)
   autonomous   Autonomous L2 live RSI experiment using external CLI proposer (preview by default; pass --live)
   report       Show paths and summary of the most recent experiment run
+  export       Copy a run archive and portable relative-link reports to a persistent directory
   doctor       Layered readiness check (runtime, provider, auth, proposer, ready)
   reset        Safely remove known demo artifacts (requires .dsh-demo-root marker)
 
@@ -69,6 +79,11 @@ Options:
   --output-price-per-1m <USD> Custom output price per 1M tokens for --max-cost-usd / preview
   --proposer-cmd <CMD>       External optimizer CLI command (autonomous mode)
   --workspace-mode <MODE>    Proposer workspace mode: ephemeral (default) | persistent
+  --no-early-stop            Disable perfect-score early stop in built-in proposer (for efficiency experiments)
+  --run-id <ID>              Explicit run identifier (defaults to timestamp + random hex)
+  --mode <MODE>              Mode filter for export (offline | quick | minimal | autonomous)
+  --out <DIR>                Destination directory for export
+  --force                    Allow export into a non-empty directory
   --resume                   Resume an existing campaign archive
   --json                     Emit machine-readable JSON output
   --help, -h                 Show this help text`
@@ -87,6 +102,8 @@ function parseArgs(argv) {
     dryRun: false,
     keepDb: false,
     verifyAuth: false,
+    stopOnPerfect: true,
+    force: false,
     permissionMode: 'read-only'
   }
   const valueFlags = {
@@ -104,7 +121,10 @@ function parseArgs(argv) {
     '--input-price-per-1m': 'inputPricePer1M',
     '--output-price-per-1m': 'outputPricePer1M',
     '--proposer-cmd': 'proposerCmd',
-    '--workspace-mode': 'workspaceMode'
+    '--workspace-mode': 'workspaceMode',
+    '--run-id': 'runId',
+    '--mode': 'mode',
+    '--out': 'out'
   }
   const intKeys = new Set(['repeats', 'maxSteps', 'maxRounds', 'maxCandidates', 'maxReplayCalls', 'maxTotalModelCalls'])
   const floatKeys = new Set(['maxCostUsd', 'inputPricePer1M', 'outputPricePer1M'])
@@ -119,6 +139,8 @@ function parseArgs(argv) {
     else if (tok === '--dry-run') opts.dryRun = true
     else if (tok === '--keep-db') opts.keepDb = true
     else if (tok === '--verify-auth') opts.verifyAuth = true
+    else if (tok === '--no-early-stop') opts.stopOnPerfect = false
+    else if (tok === '--force') opts.force = true
     else if (tok === '--help' || tok === '-h') opts.cmd = 'help'
     else if (Object.hasOwn(valueFlags, tok)) {
       if (!args.length) throw new Error(`Missing value for ${tok}`)
@@ -137,6 +159,12 @@ function parseArgs(argv) {
       } else {
         if (key === 'workspaceMode' && raw !== 'ephemeral' && raw !== 'persistent') {
           throw new Error(`Invalid --workspace-mode "${raw}": expected "ephemeral" or "persistent"`)
+        }
+        if (key === 'runId') {
+          validateRunId(raw)
+        }
+        if (key === 'mode') {
+          validateMode(raw)
         }
         opts[key] = raw
       }
@@ -285,6 +313,8 @@ function extractFailureCategoriesFromArchive(archiveDir, searchTasks) {
 
 function summarizeRun({
   mode,
+  runId = null,
+  runDir = null,
   quick,
   simulated,
   seed,
@@ -309,7 +339,7 @@ function summarizeRun({
       }
     : (state.holdout ?? null)
 
-  const outcome = buildExperimentOutcome(state, holdout)
+  const outcome = buildExperimentOutcome(state, holdout, { budgetSummary })
 
   const reportFiles = [
     join(reportsDir, 'demo-summary.html'),
@@ -323,9 +353,11 @@ function summarizeRun({
       if (existsSync(p)) reportFiles.push(p)
     }
   }
+  const relativeReportFiles = reportFiles.map(p => relative(reportsDir, p).replaceAll('\\', '/'))
 
   return {
     mode,
+    runId,
     quick: Boolean(quick),
     simulated,
     optimizationLevel: mode === 'autonomous'
@@ -334,6 +366,7 @@ function summarizeRun({
     seed,
     finishedAt: new Date().toISOString(),
     stopReason: state.stopReason ?? 'completed',
+    ...(state.budgetExhaustedDimension !== undefined && { budgetExhaustedDimension: state.budgetExhaustedDimension }),
     bestCandidateId: state.bestCandidateId ?? null,
     outcome,
     headline: outcome.headline,
@@ -352,12 +385,17 @@ function summarizeRun({
       hypothesis: c.hypothesis ?? null,
       reason: c.reason ?? null,
       metrics: c.metrics ?? null,
+      ...(c.pairedBaselineMetrics !== undefined && { pairedBaselineMetrics: c.pairedBaselineMetrics }),
+      ...(c.pairedDelta !== undefined && { pairedDelta: c.pairedDelta }),
       validation: c.validation ?? null
     })),
     holdout,
     failureCategories,
+    runDir,
+    reportsDir,
     archiveDir,
-    reportFiles
+    reportFiles,
+    relativeReportFiles
   }
 }
 
@@ -409,7 +447,7 @@ function printSummaryProgress({ jsonMode, state, tasks, failureCategories, holdo
     logDetail(false, `Baseline (Fresh Seed): ${fmtCount(holdout.baselineMetrics, holdoutCount)}`)
     logDetail(false, `Candidate (${holdout.candidateId}): ${fmtCount(holdout.candidateMetrics, holdoutCount)} — ${outcome.holdout}`)
   } else {
-    logDetail(false, 'Skipped (no non-seed candidate admitted or stopped by budget guard).')
+    logDetail(false, `Skipped (${outcome.holdoutSkipReason ?? 'not_run'}): ${outcome.holdoutSkipMessage ?? 'Holdout verification was not run.'}`)
   }
   logDetail(false, `Verdict: ${outcome.overall} — ${outcome.headline}`)
   logDetail(false, `DB integrity: ${dbIntegrity.verified ? 'verified' : 'FAILED'} (${dbIntegrity.initialSha256.slice(0, 12)})`)
@@ -431,6 +469,34 @@ function verifyFinalDbIntegrity(dbPath, initialSha256) {
   return { verified, initialSha256, finalSha256 }
 }
 
+function allocateRunDir(mode, opts) {
+  if (opts.resume) {
+    if (opts.runId) {
+      const runId = validateRunId(opts.runId)
+      return { runId, runDir: runDirFor(mode, runId) }
+    }
+    const existing = resolveLatestRunDir(mode)
+    if (existing) return existing
+  }
+  let runId = opts.runId ? validateRunId(opts.runId) : generateRunId()
+  if (!opts.runId) {
+    while (existsSync(runDirFor(mode, runId))) {
+      runId = generateRunId()
+    }
+  }
+  return { runId, runDir: runDirFor(mode, runId) }
+}
+
+function writeLatestRunPointer(mode, runId, runDir) {
+  const pointerPath = modeLatestRunPath(mode)
+  mkdirSync(resolve(pointerPath, '..'), { recursive: true })
+  writeFileSync(
+    pointerPath,
+    JSON.stringify({ mode, runId, runDir, updatedAt: new Date().toISOString() }, null, 2) + '\n',
+    'utf8'
+  )
+}
+
 async function runOffline(opts) {
   if (opts.dryRun) {
     const plan = { ...buildPlanFor('offline', opts), previewOnly: true, liveRequested: false }
@@ -442,7 +508,7 @@ async function runOffline(opts) {
 
   const bins = resolveCoreBins()
   const tasks = loadTasks({ quick: opts.quick })
-  const runDir = runDirFor('offline')
+  const { runId, runDir } = allocateRunDir('offline', opts)
   const archiveDir = join(runDir, 'archive')
   const reportsDir = join(runDir, 'reports')
   const analysisPath = join(runDir, 'search-analysis.json')
@@ -451,6 +517,7 @@ async function runOffline(opts) {
     rmSync(runDir, { recursive: true, force: true })
   }
   mkdirSync(reportsDir, { recursive: true })
+  writeLatestRunPointer('offline', runId, runDir)
 
   if (!opts.json) {
     console.log(`DSH Agent RSI — Offline Experiment${opts.quick ? ' (QUICK)' : ''} (simulated model, real SQLite DB)`)
@@ -466,7 +533,8 @@ async function runOffline(opts) {
     DSH_EVAL_BIN: bins.eval,
     DSH_READER_BIN: bins.reader,
     MINISHOP_DB: envInfo.db.path,
-    MINISHOP_DB_SHA256: envInfo.db.sha256
+    MINISHOP_DB_SHA256: envInfo.db.sha256,
+    ...(!opts.stopOnPerfect && { DSH_DEMO_STOP_ON_PERFECT: '0' })
   }
 
   let campaignPath = join(CAMPAIGNS_DIR, 'offline.yaml')
@@ -517,13 +585,15 @@ async function runOffline(opts) {
   }
 
   const budgetSummary = computeCombinedBudgetSummary({
-    recordBudget: { arms: 0, armsWithUsage: 0, armsMissingUsage: 0, modelCalls: 0, usage: {} },
+    recordBudget: createRecordBudget(),
     archiveDir,
     model: null
   })
 
   const summary = summarizeRun({
     mode: 'offline',
+    runId,
+    runDir,
     quick: opts.quick,
     simulated: true,
     seed: tasks.seed,
@@ -541,6 +611,7 @@ async function runOffline(opts) {
     mdPath: join(reportsDir, 'demo-summary.md'),
     htmlPath: join(reportsDir, 'demo-summary.html')
   })
+  writeFileSync(join(runDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8')
   writeFileSync(LATEST_PATH, JSON.stringify(summary, null, 2) + '\n', 'utf8')
 
   if (opts.json) {
@@ -597,7 +668,16 @@ async function runLive(mode, opts) {
   const maxSteps = opts.maxSteps ?? tpl.maxSteps ?? 6
   const repeats = opts.repeats ?? tpl.repeats ?? 1
   const tasks = loadTasks({ quick: opts.quick })
-  const runDir = runDirFor(mode)
+
+  const minCallsForRecordAndOneCandidate =
+    (tasks.search.length + tasks.validation.length) * (1 + 2 * repeats) * 1
+  if (!opts.resume && opts.maxTotalModelCalls !== undefined && opts.maxTotalModelCalls < minCallsForRecordAndOneCandidate) {
+    throw new Error(
+      `--max-total-model-calls ${opts.maxTotalModelCalls} is too small to record baseline + evaluate 1 candidate (need at least ~${minCallsForRecordAndOneCandidate} calls). Try \`--quick\` or raise the limit.`
+    )
+  }
+
+  const { runId, runDir } = allocateRunDir(mode, opts)
   const archiveDir = join(runDir, 'archive')
   const reportsDir = join(runDir, 'reports')
   const sessionsPath = join(runDir, 'sessions.json')
@@ -611,17 +691,12 @@ async function runLive(mode, opts) {
     rmSync(runDir, { recursive: true, force: true })
   }
   mkdirSync(reportsDir, { recursive: true })
+  writeLatestRunPointer(mode, runId, runDir)
 
   const project = opts.quick ? `minishop-${effectiveMode}-quick` : `minishop-${effectiveMode}`
   const model = effectiveModelName(opts)
   const rateOpts = { customInputPer1M: opts.inputPricePer1M, customOutputPer1M: opts.outputPricePer1M }
-  const recordBudget = {
-    arms: 0,
-    armsWithUsage: 0,
-    armsMissingUsage: 0,
-    modelCalls: 0,
-    usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 }
-  }
+  const recordBudget = createRecordBudget()
   let guardTriggered = false
   let guardReason = null
 
@@ -644,15 +719,8 @@ async function runLive(mode, opts) {
     DSH_DEMO_SESSIONS_FILE: sessionsPath,
     DSH_DEMO_ANALYSIS_FILE: analysisPath,
     DSH_DEMO_PROPOSER_USAGE_FILE: proposerUsagePath,
-    ...(opts.proposerCmd && { DSH_DEMO_PROPOSER_CMD: opts.proposerCmd })
-  }
-
-  const minCallsForRecordAndOneCandidate =
-    (tasks.search.length + tasks.validation.length) * (1 + 2 * repeats) * 1
-  if (!opts.resume && opts.maxTotalModelCalls !== undefined && opts.maxTotalModelCalls < minCallsForRecordAndOneCandidate) {
-    throw new Error(
-      `--max-total-model-calls ${opts.maxTotalModelCalls} is too small to record baseline + evaluate 1 candidate (need at least ~${minCallsForRecordAndOneCandidate} calls). Try \`--quick\` or raise the limit.`
-    )
+    ...(opts.proposerCmd && { DSH_DEMO_PROPOSER_CMD: opts.proposerCmd }),
+    ...(!opts.stopOnPerfect && { DSH_DEMO_STOP_ON_PERFECT: '0' })
   }
 
   let searchRecords
@@ -667,6 +735,7 @@ async function runLive(mode, opts) {
     recordBudget.armsMissingUsage = restored.armsMissingUsage
     recordBudget.modelCalls = restored.modelCalls
     recordBudget.usage = restored.usage
+    recordBudget.usageMissingCounts = restored.usageMissingCounts
   } else {
     logStep(opts.json, 2, 6, 'Recording baseline (Search + Validation)')
     const recOpts = {
@@ -701,18 +770,35 @@ async function runLive(mode, opts) {
     logDetail(opts.json, `Detected ${cat} (${count} task(s))`)
   }
 
+  const canarySource = tpl.canary ?? (effectiveMode === 'autonomous' ? loadTemplate('autonomous').canary : loadTemplate('minimal').canary)
+  const searchIdSet = new Set(tasks.search.map(t => t.id))
+  const validCanaryIds = Array.isArray(canarySource?.tasks)
+    ? canarySource.tasks.filter(id => searchIdSet.has(id))
+    : []
+  const previewCanary = validCanaryIds.length > 0 && validCanaryIds.length < tasks.search.length
+    ? { tasks: validCanaryIds, repeats: Math.min(canarySource.repeats ?? 1, repeats) }
+    : null
+  const candidateReqs = computeCandidateReplayRequirements({
+    repeats,
+    tasks: tasks.search.map(t => ({ id: t.id, maxSteps })),
+    ...(previewCanary && { canary: previewCanary }),
+    validation: { repeats, tasks: tasks.validation.map(t => ({ id: t.id, maxSteps })) }
+  }, { repeats, maxSteps })
+
   const computeReplayCap = (usedModelCalls) => {
     if (opts.maxTotalModelCalls === undefined) return null
     const remainingCalls = opts.maxTotalModelCalls - usedModelCalls
-    return Math.floor(remainingCalls / (2 * repeats * maxSteps))
+    if (remainingCalls < candidateReqs.requiredModelCalls) return 0
+    return candidateReqs.requiredReplayCalls + candidateReqs.holdoutReserve +
+      Math.floor((remainingCalls - candidateReqs.requiredModelCalls) / candidateReqs.maxCallsPerReplay)
   }
 
   let remainingReplayCallsCap = computeReplayCap(recordBudget.modelCalls)
   if (remainingReplayCallsCap !== null) {
-    const minReplayCallsForCandidate = tasks.search.length + tasks.validation.length
-    if (remainingReplayCallsCap < minReplayCallsForCandidate) {
+    const remainingCalls = opts.maxTotalModelCalls - recordBudget.modelCalls
+    if (remainingReplayCallsCap < candidateReqs.requiredReplayCalls) {
       throw new Error(
-        `Budget guard stopped before orchestrator search: recorded ${recordBudget.modelCalls} call(s), leaving ${opts.maxTotalModelCalls - recordBudget.modelCalls} call(s) (allows ${remainingReplayCallsCap} replay call(s), need >= ${minReplayCallsForCandidate} for 1 candidate). Raise --max-total-model-calls or use --quick.`
+        `Budget guard stopped before orchestrator search: recorded ${recordBudget.modelCalls} call(s), leaving ${remainingCalls} call(s) (need >= ${candidateReqs.requiredModelCalls} calls for ${candidateReqs.requiredReplayCalls} replay call(s) for 1 candidate). Raise --max-total-model-calls or use --quick.`
       )
     }
   }
@@ -861,7 +947,13 @@ async function runLive(mode, opts) {
       }
     }
   } else {
-    logDetail(opts.json, 'No non-seed candidate admitted; skipping Holdout recording to save model cost.')
+    const anyAdmitted = (state.candidates ?? []).some(c => c.id !== 'seed' && c.status === 'admitted')
+    logDetail(
+      opts.json,
+      anyAdmitted
+        ? 'Seed retained over admitted candidate(s); skipping Holdout recording.'
+        : 'No non-seed candidate admitted; skipping Holdout recording to save model cost.'
+    )
     logStep(opts.json, 6, 6, 'Holdout verification')
     logDetail(opts.json, 'Skipped.')
   }
@@ -882,6 +974,8 @@ async function runLive(mode, opts) {
 
   const summary = summarizeRun({
     mode,
+    runId,
+    runDir,
     quick: opts.quick,
     simulated: false,
     seed: tasks.seed,
@@ -899,13 +993,15 @@ async function runLive(mode, opts) {
     mdPath: join(reportsDir, 'demo-summary.md'),
     htmlPath: join(reportsDir, 'demo-summary.html')
   })
+  writeFileSync(join(runDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8')
   writeFileSync(LATEST_PATH, JSON.stringify(summary, null, 2) + '\n', 'utf8')
 
   if (opts.json) {
     console.log(JSON.stringify(summary, null, 2))
   } else {
+    const fmtM = (n, src) => n ? (src === 'inferred' ? `${n} (inferred)` : n) : 'unknown'
     logDetail(false, `Verdict: ${summary.outcome.overall} — ${summary.headline}`)
-    logDetail(false, `Models: record=${models.record ?? 'unknown'}, evaluate=${models.evaluate ?? 'unknown'} (${models.aligned === true ? 'aligned' : models.aligned === false ? 'MISMATCH' : 'unknown'})`)
+    logDetail(false, `Models: record=${fmtM(models.record, models.recordSource)}, evaluate=${fmtM(models.evaluate, models.evaluateSource)} (${models.aligned === true ? 'aligned' : models.aligned === false ? 'MISMATCH' : 'unknown'})`)
     logDetail(false, `DB integrity: verified (${dbIntegrity.initialSha256.slice(0, 12)})`)
     logDetail(false, `Report: ${join(reportsDir, 'demo-summary.html')}`)
   }
@@ -978,6 +1074,9 @@ export function runBudgetedOrchestratorLoop({
     : null
   const terminalReasons = new Set(['converged', 'no_proposals', 'consecutive_errors', 'eval_tampered', 'harness_tampered'])
   const startCap = (state?.budgetUsed?.candidates ?? 0) + 1
+  const req = existsSync(campaignPath)
+    ? computeCandidateReplayRequirements(campaignPath, { repeats, maxSteps })
+    : computeCandidateReplayRequirements(null, { repeats, maxSteps })
 
   for (let cap = startCap; cap <= targetMaxCandidates; cap++) {
     const pre = checkBudget(`before candidate ${cap}/${targetMaxCandidates}`)
@@ -989,14 +1088,17 @@ export function runBudgetedOrchestratorLoop({
     const prevCandidates = state?.budgetUsed?.candidates ?? (existsSync(join(archiveDir, 'state.json'))
       ? (JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8')).budgetUsed?.candidates ?? 0)
       : 0)
-    const remainingReplayCap = maxTotalModelCalls !== null
-      ? Math.floor((maxTotalModelCalls - pre.mid.totalModelCalls) / (2 * repeats * maxSteps))
+    const remainingCalls = maxTotalModelCalls !== null
+      ? maxTotalModelCalls - pre.mid.totalModelCalls
       : null
-    if (remainingReplayCap !== null && remainingReplayCap < 1) {
+    if (remainingCalls !== null && remainingCalls < req.requiredModelCalls) {
       guardTriggered = true
-      guardReason = `Budget guard stopped before candidate ${cap}/${targetMaxCandidates}: remaining model call budget cannot cover another replay call.`
+      guardReason = `Budget guard stopped before candidate ${cap}/${targetMaxCandidates}: remaining model calls (${remainingCalls}) below worst-case requirement (${req.requiredModelCalls} calls for ${req.requiredReplayCalls} replay call(s)).`
       break
     }
+    const remainingReplayCap = remainingCalls !== null
+      ? req.requiredReplayCalls + req.holdoutReserve + Math.floor((remainingCalls - req.requiredModelCalls) / req.maxCallsPerReplay)
+      : null
     const effectiveReplayCap = remainingReplayCap !== null
       ? (state?.budgetUsed?.replayCalls ?? 0) + remainingReplayCap
       : null
@@ -1028,14 +1130,20 @@ export function runBudgetedOrchestratorLoop({
       guardReason = post.reason
       break
     }
-    if (
-      state.stopReason === 'budget_exhausted' &&
-      effectiveReplayCap !== null &&
-      maxReplayCalls !== null &&
-      (updatedCfg.budget?.maxReplayCalls ?? maxReplayCalls) < maxReplayCalls
-    ) {
-      guardTriggered = true
-      guardReason = `Budget guard stopped before candidate ${cap + 1}/${targetMaxCandidates}: model-call cap tightened maxReplayCalls to ${updatedCfg.budget.maxReplayCalls} (below base ${maxReplayCalls}).`
+    const stoppedByReplayCap =
+      state.stopReason === 'budget_exhausted' && (
+        state.budgetExhaustedDimension === 'maxReplayCalls' ||
+        (
+          !state.budgetExhaustedDimension &&
+          (state.budgetUsed?.candidates ?? 0) < cap &&
+          (state.budgetUsed?.replayCalls ?? 0) + req.requiredReplayCalls + req.holdoutReserve > (updatedCfg.budget?.maxReplayCalls ?? maxReplayCalls ?? Infinity)
+        )
+      )
+    if (stoppedByReplayCap) {
+      if (effectiveReplayCap !== null && maxReplayCalls !== null && (updatedCfg.budget?.maxReplayCalls ?? maxReplayCalls) < maxReplayCalls) {
+        guardTriggered = true
+        guardReason = `Budget guard stopped before candidate ${cap + 1}/${targetMaxCandidates}: model-call cap tightened maxReplayCalls to ${updatedCfg.budget.maxReplayCalls} (below base ${maxReplayCalls}).`
+      }
       break
     }
     if (terminalReasons.has(state.stopReason)) break
@@ -1060,7 +1168,9 @@ function runReport(opts) {
     console.log(JSON.stringify(summary, null, 2))
     return
   }
+  const fmtM = (n, src) => n ? (src === 'inferred' ? `${n} (inferred)` : n) : 'unknown'
   console.log(`DSH Agent RSI Demo — Latest Report (${summary.mode.toUpperCase()}${summary.quick ? ' / QUICK' : ''})`)
+  if (summary.runId) console.log(`  Run ID     : ${summary.runId}`)
   console.log(`  Verdict    : ${summary.outcome?.overall ?? 'inconclusive'}`)
   console.log(`  Search     : ${summary.outcome?.search ?? 'inconclusive'}`)
   if (summary.outcome?.validation) console.log(`  Validation : ${summary.outcome.validation}`)
@@ -1068,12 +1178,153 @@ function runReport(opts) {
   console.log(`  Headline   : ${summary.headline}`)
   console.log(`  Best       : ${summary.bestCandidateId ?? 'none'}`)
   if (summary.models) {
-    console.log(`  Models     : record=${summary.models.record ?? 'unknown'} | eval=${summary.models.evaluate ?? 'unknown'} (${summary.models.aligned === true ? 'aligned' : summary.models.aligned === false ? 'MISMATCH' : 'unknown'})`)
+    console.log(`  Models     : record=${fmtM(summary.models.record, summary.models.recordSource)} | eval=${fmtM(summary.models.evaluate, summary.models.evaluateSource)} (${summary.models.aligned === true ? 'aligned' : summary.models.aligned === false ? 'MISMATCH' : 'unknown'})`)
   }
   console.log(`  DB Hash    : ${summary.dbIntegrity?.verified ? 'verified' : 'unknown'}`)
   console.log('  Files      :')
   for (const f of summary.reportFiles ?? []) {
     console.log(`    - ${f}`)
+  }
+}
+
+const EXPORT_METADATA_FILES = [
+  'campaign.yaml',
+  'holdout.yaml',
+  'search-analysis.json',
+  'search-records.json',
+  'validation-records.json',
+  'sessions.json',
+  'proposer-usage.jsonl'
+]
+
+function runExport(opts) {
+  if (!opts.out) {
+    throw new Error('export requires --out <DIR>.')
+  }
+  const outDir = resolve(opts.out)
+  if (existsSync(outDir) && readdirSync(outDir).length > 0 && !opts.force) {
+    throw new Error(`Refusing to export into non-empty directory "${outDir}". Pass --force to overwrite.`)
+  }
+
+  let sourceRunDir = null
+  let sourceSummary = null
+  if (opts.runId) {
+    if (!opts.mode) {
+      throw new Error('export with --run-id also requires --mode <offline|quick|minimal|autonomous>.')
+    }
+    sourceRunDir = runDirFor(opts.mode, validateRunId(opts.runId))
+    if (!existsSync(sourceRunDir)) {
+      throw new Error(`Run directory not found: ${sourceRunDir}`)
+    }
+    const perRunSummary = join(sourceRunDir, 'summary.json')
+    if (existsSync(perRunSummary)) {
+      sourceSummary = JSON.parse(readFileSync(perRunSummary, 'utf8'))
+    }
+  } else if (opts.mode) {
+    const resolved = resolveLatestRunDir(opts.mode)
+    if (!resolved) {
+      throw new Error(`No runs found for mode "${opts.mode}".`)
+    }
+    sourceRunDir = resolved.runDir
+    const perRunSummary = join(sourceRunDir, 'summary.json')
+    if (existsSync(perRunSummary)) {
+      sourceSummary = JSON.parse(readFileSync(perRunSummary, 'utf8'))
+    }
+  } else {
+    if (!existsSync(LATEST_PATH)) {
+      throw new Error('No experiment report found to export. Run `npm run offline` (or pass --mode / --run-id) first.')
+    }
+    sourceSummary = JSON.parse(readFileSync(LATEST_PATH, 'utf8'))
+    sourceRunDir = sourceSummary.runDir || (sourceSummary.archiveDir ? resolve(sourceSummary.archiveDir, '..') : null)
+  }
+
+  if (!sourceRunDir || !existsSync(sourceRunDir)) {
+    throw new Error(`Source run directory not found: ${String(sourceRunDir)}`)
+  }
+
+  const srcReports = join(sourceRunDir, 'reports')
+  const srcArchive = join(sourceRunDir, 'archive')
+  const absSource = resolve(sourceRunDir)
+  const relOutFromSrc = relative(absSource, outDir)
+  const relSrcFromOut = relative(outDir, absSource)
+  const overlaps = (p) => p === '' || (!p.startsWith('..') && !isAbsolute(p))
+  if (overlaps(relOutFromSrc) || overlaps(relSrcFromOut)) {
+    throw new Error(`Refusing to export: --out "${outDir}" overlaps source run directory "${absSource}".`)
+  }
+  if (!existsSync(join(srcArchive, 'state.json')) && sourceSummary === null) {
+    throw new Error(`Refusing to export empty/incomplete run directory "${absSource}" (missing archive/state.json and summary.json).`)
+  }
+  mkdirSync(outDir, { recursive: true })
+
+  const copied = []
+  if (existsSync(srcReports)) {
+    cpSync(srcReports, join(outDir, 'reports'), { recursive: true, force: true })
+    copied.push('reports')
+  }
+  if (existsSync(srcArchive)) {
+    const archiveWt = join(srcArchive, 'wt')
+    cpSync(srcArchive, join(outDir, 'archive'), {
+      recursive: true,
+      force: true,
+      filter: src => src !== archiveWt && !src.startsWith(`${archiveWt}/`) && !src.startsWith(`${archiveWt}\\`)
+    })
+    copied.push('archive')
+  }
+  for (const fileName of EXPORT_METADATA_FILES) {
+    const src = join(sourceRunDir, fileName)
+    if (existsSync(src)) {
+      cpSync(src, join(outDir, fileName), { force: true })
+      copied.push(fileName)
+    }
+  }
+
+  const portableReportFiles = []
+  if (sourceSummary?.reportFiles?.length) {
+    for (const f of sourceSummary.reportFiles) {
+      const relFromRun = relative(sourceRunDir, f).replaceAll('\\', '/')
+      if (relFromRun && !relFromRun.startsWith('..')) {
+        portableReportFiles.push(relFromRun)
+      }
+    }
+  } else {
+    for (const rel of ['reports/demo-summary.html', 'reports/demo-summary.md', 'archive/summary.md']) {
+      if (existsSync(join(outDir, rel))) portableReportFiles.push(rel)
+    }
+  }
+
+  let portableHoldout = sourceSummary?.holdout ?? null
+  if (portableHoldout?.reportPath) {
+    const relHoldout = relative(sourceRunDir, portableHoldout.reportPath).replaceAll('\\', '/')
+    if (relHoldout && !relHoldout.startsWith('..') && !isAbsolute(relHoldout)) {
+      portableHoldout = { ...portableHoldout, reportPath: relHoldout }
+    }
+  }
+
+  const portableSummary = {
+    ...(sourceSummary ?? {}),
+    ...(portableHoldout && { holdout: portableHoldout }),
+    runDir: '.',
+    reportsDir: 'reports',
+    archiveDir: 'archive',
+    reportFiles: portableReportFiles,
+    relativeReportFiles: portableReportFiles.map(p => p.startsWith('reports/') ? p.slice('reports/'.length) : `../${p}`),
+    exportedAt: new Date().toISOString()
+  }
+  writeFileSync(join(outDir, 'summary.json'), JSON.stringify(portableSummary, null, 2) + '\n', 'utf8')
+  copied.push('summary.json')
+
+  const result = {
+    outDir,
+    runId: sourceSummary?.runId ?? opts.runId ?? null,
+    mode: sourceSummary?.mode ?? opts.mode ?? null,
+    copied,
+    reportFiles: portableReportFiles
+  }
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2))
+  } else {
+    console.log(`Exported run${result.runId ? ` ${result.runId}` : ''} to ${outDir}`)
+    console.log(`  Items: ${copied.join(', ')}`)
   }
 }
 
@@ -1088,6 +1339,8 @@ if (isDirectRun(import.meta.url)) {
       await runLive(opts.cmd, opts)
     } else if (opts.cmd === 'report') {
       runReport(opts)
+    } else if (opts.cmd === 'export') {
+      runExport(opts)
     } else if (opts.cmd === 'doctor') {
       const report = await runDoctor({ verifyAuth: opts.verifyAuth })
       console.log(opts.json ? JSON.stringify(report, null, 2) : formatDoctorText(report))

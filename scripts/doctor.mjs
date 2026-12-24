@@ -35,29 +35,80 @@ async function checkNodeSqlite() {
   }
 }
 
-function detectProviderSources(env = process.env) {
+const DSH_CREDENTIAL_FILES = Object.freeze([
+  '.credentials.yaml',
+  '.credentials.yml',
+  'credentials.yaml',
+  'credentials.yml',
+  'credentials.json',
+  'auth.json',
+  'account.json'
+])
+
+const DSH_CONFIG_FILES = Object.freeze([
+  'settings.yaml',
+  'settings.yml'
+])
+
+function detectProviderHints(env = process.env) {
+  const envKeys = []
+  const dshFiles = []
+  const configFiles = []
   const sources = []
   for (const name of API_KEY_ENVS) {
     if (env[name]?.trim()) {
+      envKeys.push(name)
       sources.push(`env:${name}`)
     }
   }
   const dshHome = env.DSH_HOME ? resolve(env.DSH_HOME) : join(homedir(), '.dsh')
-  for (const rel of ['settings.yaml', 'settings.yml', 'auth.json', 'credentials.json', 'account.json']) {
+  // Existence-only check: never read or print credential/config file contents.
+  for (const rel of DSH_CREDENTIAL_FILES) {
     if (existsSync(join(dshHome, rel))) {
+      dshFiles.push(rel)
+      sources.push(`dsh-credentials:${rel}`)
+    }
+  }
+  for (const rel of DSH_CONFIG_FILES) {
+    if (existsSync(join(dshHome, rel))) {
+      configFiles.push(rel)
       sources.push(`dsh-config:${rel}`)
     }
   }
-  return sources
+  return {
+    detected: sources.length > 0,
+    envKeys,
+    dshFiles,
+    configFiles,
+    sources
+  }
 }
 
 function maybeVerifyAuth({ verifyAuth, dshAvailable }) {
-  if (!verifyAuth) return 'not_checked'
-  if (!dshAvailable) return 'unsupported'
+  if (!verifyAuth) {
+    return {
+      status: 'not_checked',
+      detail: { mode: 'not_checked', cliProbeOk: null, accountVerified: 'not_checked' }
+    }
+  }
+  if (!dshAvailable) {
+    return {
+      status: 'unsupported',
+      detail: { mode: 'cli_probe_only', cliProbeOk: false, accountVerified: 'unsupported' }
+    }
+  }
   // Non-billing check only: verify `dsh --help` succeeds without sending any model prompt.
   const helpRes = spawnBin('dsh', ['--help'], { encoding: 'utf8', windowsHide: true, timeout: 10000 })
-  if (helpRes.error || helpRes.status !== 0) return 'failed'
-  return 'cli_ok_auth_untested'
+  const ok = !helpRes.error && helpRes.status === 0
+  return {
+    status: ok ? 'cli_ok_auth_untested' : 'failed',
+    detail: {
+      mode: 'cli_probe_only',
+      cliProbeOk: ok,
+      accountVerified: ok ? 'unverified' : 'failed',
+      note: 'Non-billing probe tests `dsh --help` only; live account auth is not verified.'
+    }
+  }
 }
 
 export async function runDoctor({ verifyAuth = false, env = process.env } = {}) {
@@ -80,13 +131,26 @@ export async function runDoctor({ verifyAuth = false, env = process.env } = {}) 
     dsh: dsh.available
   }
   const proposerCmdConfigured = Boolean(env.DSH_DEMO_PROPOSER_CMD?.trim())
-  const providerSources = detectProviderSources(env)
-  const providerConfigured = providerSources.length > 0
-  const authenticationVerified = maybeVerifyAuth({ verifyAuth, dshAvailable: dsh.available })
+  const credentialHints = detectProviderHints(env)
+  const providerSources = credentialHints.sources
+  const providerConfigured = credentialHints.detected
+  const authProbe = maybeVerifyAuth({ verifyAuth, dshAvailable: dsh.available })
+  const authenticationVerified = authProbe.status
 
   const offlineRuntime = nodeOk && sqlite.available && git.available &&
     core.eval.available && core.reader.available && core.orchestrator.available
   const liveRuntime = offlineRuntime && core.replay.available && dsh.available
+
+  const commandAvailability = {
+    node: nodeOk,
+    sqlite: sqlite.available,
+    git: git.available,
+    replay: core.replay.available,
+    eval: core.eval.available,
+    reader: core.reader.available,
+    orchestrator: core.orchestrator.available,
+    dsh: dsh.available
+  }
 
   const modes = {
     offline: {
@@ -127,8 +191,11 @@ export async function runDoctor({ verifyAuth = false, env = process.env } = {}) 
     git,
     core,
     dsh,
+    commandAvailability,
+    credentialHints,
+    authCheck: authProbe.detail,
     providerSources,
-    apiKeyHints: API_KEY_ENVS.filter(name => Boolean(env[name]?.trim())),
+    apiKeyHints: credentialHints.envKeys,
     proposerCmdConfigured,
     detectedExternalClis,
     proposerClis: {
@@ -157,13 +224,22 @@ export function formatDoctorText(report) {
     lines.push(`  ${('dsh-' + k).padEnd(13)}: ${v.available ? v.version : v.detail} [${v.available ? 'OK' : 'MISSING'}]`)
   }
   const detected = Object.entries(report.detectedExternalClis).filter(([, ok]) => ok).map(([k]) => k).join(', ')
+  const authSummary = report.authCheck
+    ? `${report.authCheck.accountVerified} (mode=${report.authCheck.mode}${report.authCheck.cliProbeOk !== null ? `, cliProbeOk=${report.authCheck.cliProbeOk}` : ''})`
+    : 'not_checked'
+  const hints = report.credentialHints
+  const hintParts = []
+  if (hints?.envKeys?.length) hintParts.push(`env: ${hints.envKeys.join(', ')}`)
+  if (hints?.dshFiles?.length) hintParts.push(`cred files: ${hints.dshFiles.join(', ')}`)
+  if (hints?.configFiles?.length) hintParts.push(`config files: ${hints.configFiles.join(', ')}`)
   lines.push(
     `  dsh          : ${report.dsh.available ? report.dsh.version : 'not installed (required for quick/minimal/autonomous only)'}`,
-    `  Provider cfg : ${report.providerSources.length ? report.providerSources.join(', ') : '(none detected; pass --account if logged into DSH)'}`,
+    `  Cred hints   : ${hintParts.length ? hintParts.join(' | ') : '(none detected; pass --account if logged into DSH)'}`,
+    `  Auth check   : ${authSummary}`,
     `  Proposer env : ${report.proposerCmdConfigured ? 'DSH_DEMO_PROPOSER_CMD set' : 'not set (required for autonomous mode)'}`,
     `  Detected CLI : ${detected || '(none detected)'}`,
     '',
-    '  Mode         | Runtime | Provider | Auth         | Proposer | Ready',
+    '  Mode         | Runtime | CredHint | Auth         | Proposer | Ready',
     '  ------------ | ------- | -------- | ------------ | -------- | -----'
   )
   for (const [modeName, m] of Object.entries(report.modes)) {
@@ -175,7 +251,7 @@ export function formatDoctorText(report) {
   if (!report.modes.offline.readyToExecute) {
     lines.push('', '  Run `npm ci` with Node.js >= 22 and ensure Git is installed.')
   } else {
-    lines.push('', '  Note: Doctor does not make paid API calls. Auth stays "not_checked" unless explicitly tested.')
+    lines.push('', '  Note: Doctor checks local existence only and makes no paid API calls; --verify-auth probes `dsh --help` only.')
   }
   return lines.join('\n')
 }

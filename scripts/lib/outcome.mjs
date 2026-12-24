@@ -85,22 +85,93 @@ const VERDICT_RANK = Object.freeze({
   inconclusive: 1
 })
 
-export function buildExperimentOutcome(state, holdout = null) {
-  const bestId = state?.bestCandidateId
+function describeTieBreak(seedMetrics, candMetrics) {
+  const baseSteps = pickSteps(seedMetrics)
+  const candSteps = pickSteps(candMetrics)
+  const baseTokens = pickTokens(seedMetrics)
+  const candTokens = pickTokens(candMetrics)
+  const reasons = []
+  if (baseSteps !== null && candSteps !== null && baseSteps < candSteps) {
+    reasons.push(`fewer steps (${baseSteps} vs ${candSteps})`)
+  }
+  if (baseTokens !== null && candTokens !== null && baseTokens < candTokens) {
+    reasons.push(`fewer output tokens (${baseTokens} vs ${candTokens})`)
+  }
+  if (reasons.length > 0) return `seed had ${reasons.join(' and ')}`
+  return 'seed won tie-break'
+}
+
+export function buildExperimentOutcome(state, holdout = null, { budgetSummary = null } = {}) {
+  const bestId = state?.bestCandidateId ?? null
   const candidates = Array.isArray(state?.candidates) ? state.candidates : []
   const seed = candidates.find(c => c.id === 'seed') ?? null
+  const nonSeed = candidates.filter(c => c.id !== 'seed')
+  const admittedCandidates = nonSeed.filter(c => c.status === 'admitted').map(c => c.id)
+  const validationPassedCandidates = nonSeed.filter(c => c.validation?.status === 'admitted').map(c => c.id)
+  const guardTriggered = Boolean(budgetSummary?.guardTriggered)
+  const guardReason = budgetSummary?.guardReason || 'Stopped by budget guard.'
 
   if (!bestId || bestId === 'seed') {
-    const nonSeed = candidates.filter(c => c.id !== 'seed')
     if (nonSeed.length === 0) {
+      const holdoutSkipReason = guardTriggered ? 'budget_guard' : 'no_candidates'
+      const holdoutSkipMessage = guardTriggered ? guardReason : 'No candidates were evaluated; Holdout verification was not run.'
       return {
         search: 'inconclusive',
         validation: null,
         holdout: null,
         overall: 'inconclusive',
-        headline: 'No candidates were evaluated.'
+        headline: 'No candidates were evaluated.',
+        selectedCandidateId: bestId,
+        admittedCandidates,
+        validationPassedCandidates,
+        selectionReason: 'no_candidates',
+        holdoutSkipReason,
+        holdoutSkipMessage
       }
     }
+
+    if (admittedCandidates.length > 0) {
+      const evaluatedAdmitted = nonSeed
+        .filter(c => c.status === 'admitted')
+        .map(c => {
+          const searchVerdict = classifyComparisonOutcome(seed?.metrics, c.metrics, 'admitted')
+          const validationStatus = c.validation?.status ?? null
+          const passRate = finiteOrNull(c.metrics?.passRate) ?? -1
+          return {
+            cand: c,
+            searchVerdict,
+            validationStatus,
+            rank: VERDICT_RANK[searchVerdict] ?? 0,
+            passRate
+          }
+        })
+      evaluatedAdmitted.sort((a, b) =>
+        b.rank - a.rank ||
+        b.passRate - a.passRate ||
+        a.cand.id.localeCompare(b.cand.id)
+      )
+      const top = evaluatedAdmitted[0]
+      const tieBreakDetail = describeTieBreak(seed?.metrics, top.cand.metrics)
+      const valPhrase = top.validationStatus === 'admitted' ? 'validation-passing ' : ''
+      const holdoutSkipReason = guardTriggered ? 'budget_guard' : 'seed_preferred'
+      const holdoutSkipMessage = guardTriggered
+        ? guardReason
+        : `Seed outperformed admitted candidate "${top.cand.id}" on Search (${tieBreakDetail}); Holdout verification was not run.`
+      return {
+        search: top.searchVerdict,
+        validation: top.validationStatus,
+        holdout: null,
+        overall: 'maintained',
+        headline: `Seed retained over ${valPhrase}candidate "${top.cand.id}" (${fmtPct(seed?.metrics)} -> ${fmtPct(top.cand.metrics)} on Search; ${tieBreakDetail}); Holdout was not run.`,
+        selectedCandidateId: bestId,
+        admittedCandidates,
+        validationPassedCandidates,
+        selectionReason: 'seed_preferred_over_admitted',
+        holdoutSkipReason,
+        holdoutSkipMessage
+      }
+    }
+
     const evaluated = nonSeed.map(c => {
       const reachedValidation = c.stage === 'validation' || Boolean(c.validation)
       const searchStageStatus = reachedValidation ? 'admitted' : (c.status ?? null)
@@ -138,12 +209,23 @@ export function buildExperimentOutcome(state, holdout = null) {
       headline = 'No candidate beat or passed admission gates over baseline (all candidates rejected, inconclusive, or errored).'
     }
 
+    const holdoutSkipReason = guardTriggered ? 'budget_guard' : 'no_candidate_admitted'
+    const holdoutSkipMessage = guardTriggered
+      ? guardReason
+      : 'No non-seed candidate passed admission gates; Holdout verification was not run.'
+
     return {
       search: top.searchVerdict,
       validation: top.validationStatus,
       holdout: null,
       overall,
-      headline
+      headline,
+      selectedCandidateId: bestId,
+      admittedCandidates,
+      validationPassedCandidates,
+      selectionReason: 'no_candidate_admitted',
+      holdoutSkipReason,
+      holdoutSkipMessage
     }
   }
 
@@ -163,12 +245,20 @@ export function buildExperimentOutcome(state, holdout = null) {
           : searchVerdict === 'regressed'
             ? 'Search verdict regressed; Holdout was not run.'
             : 'Search evidence was inconclusive; Holdout was not run.'
+    const holdoutSkipReason = guardTriggered ? 'budget_guard' : 'not_run'
+    const holdoutSkipMessage = guardTriggered ? guardReason : 'Holdout verification was not run.'
     return {
       search: searchVerdict,
       validation: validationStatus,
       holdout: null,
       overall,
-      headline: `Admitted "${bestId}" (${searchDelta} on Search) — ${suffix}`
+      headline: `Admitted "${bestId}" (${searchDelta} on Search) — ${suffix}`,
+      selectedCandidateId: bestId,
+      admittedCandidates,
+      validationPassedCandidates,
+      selectionReason: 'candidate_selected',
+      holdoutSkipReason,
+      holdoutSkipMessage
     }
   }
 
@@ -197,6 +287,12 @@ export function buildExperimentOutcome(state, holdout = null) {
     validation: validationStatus,
     holdout: holdoutVerdict,
     overall: holdoutVerdict,
-    headline: `Admitted "${bestId}" (${searchDelta} on Search); ${holdoutPhrase}`
+    headline: `Admitted "${bestId}" (${searchDelta} on Search); ${holdoutPhrase}`,
+    selectedCandidateId: bestId,
+    admittedCandidates,
+    validationPassedCandidates,
+    selectionReason: 'candidate_selected',
+    holdoutSkipReason: null,
+    holdoutSkipMessage: null
   }
 }

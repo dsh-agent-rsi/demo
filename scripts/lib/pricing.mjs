@@ -208,6 +208,7 @@ export function buildDryRunPlan({
     estimatedCost,
     notes: [
       'dsh-replay record does not accept --max-steps; --max-steps is enforced on compare/run branches only.',
+      'maxModelCallsUpperBound is an estimate that assumes maxSteps for record arms as well, because dsh-replay record is not capped by --max-steps.',
       'Hard execution limits (maxSteps / maxRounds / maxCandidates / maxReplayCalls) are enforced strictly; USD cost guards are estimated/soft checkpoints checked between tasks and candidates.',
       'External proposer calls in autonomous mode are tracked separately from replay/DSH token usage.',
       'Holdout sessions are recorded lazily only when a non-seed candidate is admitted and budget remains.',

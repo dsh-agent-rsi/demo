@@ -108,3 +108,99 @@ test('buildExperimentOutcome reports search improved and validation rejected ins
   assert.equal(regressedOutcome.validation, null)
   assert.equal(regressedOutcome.overall, 'maintained')
 })
+
+test('regression: admitted candidate beaten by seed on tie-break reports validation passed, seed_preferred, and accurate skip reason', async () => {
+  const { renderSummaryHtml, renderSummaryMarkdown } = await import('../scripts/lib/progress.mjs')
+  const state = {
+    bestCandidateId: 'seed',
+    stopReason: 'completed',
+    candidates: [
+      { id: 'seed', status: 'seed', metrics: { passRate: 1, treeSteps: 3, treeOutputTokens: 200 } },
+      {
+        id: 'candidate-a-schema-first',
+        status: 'admitted',
+        stage: 'validation',
+        metrics: { passRate: 1, treeSteps: 5, treeOutputTokens: 420 },
+        pairedBaselineMetrics: { passRate: 1, treeSteps: 3, treeOutputTokens: 200 },
+        pairedDelta: { passRate: 0, treeSteps: 2, treeOutputTokens: 220 },
+        validation: { status: 'admitted', metrics: { passRate: 1 } }
+      }
+    ]
+  }
+  const outcome = buildExperimentOutcome(state, null, { budgetSummary: { guardTriggered: false } })
+  assert.equal(outcome.overall, 'maintained')
+  assert.equal(outcome.search, 'maintained')
+  assert.equal(outcome.validation, 'admitted')
+  assert.equal(outcome.selectionReason, 'seed_preferred_over_admitted')
+  assert.equal(outcome.holdoutSkipReason, 'seed_preferred')
+  assert.deepEqual(outcome.admittedCandidates, ['candidate-a-schema-first'])
+  assert.deepEqual(outcome.validationPassedCandidates, ['candidate-a-schema-first'])
+  assert.match(outcome.headline, /Seed retained/i)
+  assert.match(outcome.headline, /fewer steps \(3 vs 5\)/i)
+  assert.match(outcome.holdoutSkipMessage, /Seed outperformed admitted candidate/i)
+
+  const summary = {
+    mode: 'quick',
+    runId: '20261224-120000-abcd',
+    quick: true,
+    simulated: false,
+    seed: 'seed-1',
+    finishedAt: '2026-12-24T12:00:00Z',
+    stopReason: 'completed',
+    bestCandidateId: 'seed',
+    outcome,
+    headline: outcome.headline,
+    splits: { search: 2, validation: 1, holdout: 1 },
+    candidates: state.candidates,
+    holdout: null,
+    dbIntegrity: { verified: true, initialSha256: 'abcdef1234567890' },
+    budgetSummary: {
+      totalArms: 9,
+      armsWithUsage: 9,
+      armsMissingUsage: 0,
+      billableUsageComplete: true,
+      telemetryComplete: false,
+      usageMissingCounts: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 9 },
+      totalModelCalls: 18,
+      costKnown: true,
+      estimatedCostUsd: 0.01,
+      rateSource: 'test',
+      guardTriggered: false
+    },
+    models: {
+      record: 'deepseek-flash',
+      evaluate: 'deepseek-flash',
+      recordSource: 'inferred',
+      evaluateSource: 'inferred',
+      aligned: null
+    },
+    reportFiles: ['/tmp/run/reports/demo-summary.html', '/tmp/run/archive/summary.md']
+  }
+  const md = renderSummaryMarkdown(summary, { baseDir: '/tmp/run/reports' })
+  assert.match(md, /Validation passed.*candidate-a-schema-first/)
+  assert.match(md, /Final selected.*seed.*seed_preferred_over_admitted/)
+  assert.match(md, /Skipped \(`seed_preferred`\)/)
+  assert.doesNotMatch(md, /no non-seed candidate admitted/i)
+  assert.match(md, /Paired Δ/)
+  assert.match(md, /reasoningTokens=9\/9/)
+  assert.match(md, /deepseek-flash \(inferred\)/)
+  assert.match(md, /\[\.\.\/archive\/summary\.md\]\(\.\.\/archive\/summary\.md\)/)
+
+  const html = renderSummaryHtml(summary, { baseDir: '/tmp/run/reports' })
+  assert.match(html, /seed_preferred/)
+  assert.match(html, /href="\.\.\/archive\/summary\.md"/)
+  assert.match(html, /deepseek-flash \(inferred\)/)
+
+  // Verify HTML special characters in dynamic fields are escaped.
+  const xssHtml = renderSummaryHtml({
+    ...summary,
+    headline: '<script>alert(1)</script> " onload="bad()"',
+    candidates: [{ ...state.candidates[1], hypothesis: '<img src=x onerror="evil()">' }]
+  }, { baseDir: '/tmp/run/reports' })
+  assert.equal(xssHtml.includes('<script>alert(1)</script>'), false)
+  assert.equal(xssHtml.includes('" onload="bad()"'), false)
+  assert.match(xssHtml, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
+  assert.match(xssHtml, /&quot; onload=&quot;bad\(\)&quot;/)
+  assert.equal(xssHtml.includes('<img src=x'), false)
+})
+

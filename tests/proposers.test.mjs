@@ -58,6 +58,62 @@ test('deterministic proposer prioritizes targeted presets, skips tried history, 
     })
     assert.equal(rPerfect.stop, true)
     assert.equal(rPerfect.proposals.length, 0)
+
+    // Validation-rejected candidate with 100% Search pass rate must NOT trigger early stop.
+    const rValRejected = proposeDeterministic({
+      round: 2,
+      maxProposals: 1,
+      history: [
+        { id: 'seed', status: 'seed', metrics: { passRate: 0.5, errorCount: 0 } },
+        {
+          id: 'candidate-a-schema-first',
+          status: 'rejected',
+          stage: 'validation',
+          metrics: { passRate: 1, errorCount: 0 },
+          validation: { status: 'rejected', metrics: { passRate: 0 } }
+        }
+      ]
+    })
+    assert.equal(rValRejected.stop, false)
+    assert.equal(rValRejected.proposals.length, 1)
+    assert.equal(rValRejected.proposals[0].name, 'candidate-b-semantic-verify')
+
+    // Validation-admitted candidate with 100% Search pass rate DOES trigger early stop by default.
+    const rValAdmitted = proposeDeterministic({
+      round: 2,
+      maxProposals: 1,
+      history: [
+        { id: 'seed', status: 'seed', metrics: { passRate: 0.5, errorCount: 0 } },
+        {
+          id: 'candidate-a-schema-first',
+          status: 'admitted',
+          stage: 'validation',
+          metrics: { passRate: 1, errorCount: 0 },
+          validation: { status: 'admitted', metrics: { passRate: 1 } }
+        }
+      ]
+    })
+    assert.equal(rValAdmitted.stop, true)
+    assert.equal(rValAdmitted.proposals.length, 0)
+
+    // stopOnPerfectPassRate: false disables perfect-score early stop (for efficiency experiments).
+    const rEfficiency = proposeDeterministic({
+      round: 2,
+      maxProposals: 1,
+      config: { stopOnPerfectPassRate: false },
+      history: [
+        { id: 'seed', status: 'seed', metrics: { passRate: 0.5, errorCount: 0 } },
+        {
+          id: 'candidate-a-schema-first',
+          status: 'admitted',
+          stage: 'validation',
+          metrics: { passRate: 1, errorCount: 0 },
+          validation: { status: 'admitted', metrics: { passRate: 1 } }
+        }
+      ]
+    })
+    assert.equal(rEfficiency.stop, false)
+    assert.equal(rEfficiency.proposals.length, 1)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

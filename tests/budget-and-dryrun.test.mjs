@@ -328,8 +328,207 @@ test('extractObservedModels reports record and evaluate models and detects misma
     assert.equal(fallbackUnknown.record, 'default (override unsupported)')
     assert.equal(fallbackUnknown.evaluate, 'deepseek-v4-pro')
     assert.equal(fallbackUnknown.aligned, false)
+
+    // Empty recordList and no archive with account=true must NOT return aligned: true
+    const emptyAccount = extractObservedModels({
+      recordList: [],
+      archiveDir: null,
+      account: true
+    })
+    assert.equal(emptyAccount.record, 'deepseek-flash')
+    assert.equal(emptyAccount.evaluate, 'deepseek-flash')
+    assert.equal(emptyAccount.recordSource, 'inferred')
+    assert.equal(emptyAccount.evaluateSource, 'inferred')
+    assert.equal(emptyAccount.recordObserved, false)
+    assert.equal(emptyAccount.evaluateObserved, false)
+    assert.equal(emptyAccount.aligned, null)
+
+    // Requested arm.variant.model without runtime-observed arm.model must stay inferred, not observed.
+    const variantOnlyDir = join(tmp, 'variant-only')
+    const voTaskDir = join(variantOnlyDir, 'candidates', 'c1', 'tasks', 't1')
+    mkdirSync(voTaskDir, { recursive: true })
+    writeFileSync(join(variantOnlyDir, 'state.json'), JSON.stringify({ candidates: [{ id: 'seed' }, { id: 'c1' }] }), 'utf8')
+    writeFileSync(join(voTaskDir, 'replay-compare.json'), JSON.stringify({
+      arms: [{ variant: { model: 'deepseek-v4-pro' } }]
+    }), 'utf8')
+    const variantOnly = extractObservedModels({
+      recordList: [{ model: 'deepseek-v4-pro', modelSource: 'observed' }],
+      archiveDir: variantOnlyDir,
+      requestedModel: 'deepseek-v4-pro'
+    })
+    assert.equal(variantOnly.recordObserved, true)
+    assert.equal(variantOnly.evaluateObserved, false)
+    assert.equal(variantOnly.evaluateSource, 'inferred')
+    assert.equal(variantOnly.evaluate, 'deepseek-v4-pro')
+    assert.equal(variantOnly.aligned, null)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('regression: budget loop evaluates both candidates at 108/10, 132/10, and 108/6 and stops safely at low budget', async () => {
+  const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { stringify: stringifyYaml } = await import('yaml')
+  const { computeCandidateReplayRequirements, loadTasks } = await import('../scripts/lib/campaign-builder.mjs')
+  const { EVAL_SPEC_PATH, MOCK_REPLAY_BIN, resolveCoreBins } = await import('../scripts/lib/paths.mjs')
+  const { prepareEnvironment } = await import('../scripts/lib/workspace.mjs')
+  const { runBudgetedOrchestratorLoop } = await import('../scripts/run.mjs')
+
+  // Verify canary reuse vs non-reuse calculation
+  const reused = computeCandidateReplayRequirements({
+    repeats: 1,
+    tasks: [{ id: 's1', maxSteps: 6 }, { id: 's2', maxSteps: 6 }, { id: 's3', maxSteps: 6 }],
+    canary: { tasks: ['s1'], repeats: 1 },
+    validation: { repeats: 1, tasks: [{ id: 'v1', maxSteps: 6 }] }
+  }, { repeats: 1, maxSteps: 6 })
+  assert.equal(reused.canaryReusedInFull, true)
+  assert.equal(reused.requiredReplayCalls, 4)
+  assert.equal(reused.requiredModelCalls, 48)
+
+  const separated = computeCandidateReplayRequirements({
+    repeats: 2,
+    tasks: [{ id: 's1', maxSteps: 6 }, { id: 's2', maxSteps: 6 }],
+    canary: { tasks: ['s1'], repeats: 1 },
+    validation: { repeats: 2, tasks: [{ id: 'v1', maxSteps: 6 }] }
+  }, { repeats: 2, maxSteps: 6 })
+  assert.equal(separated.canaryReusedInFull, false)
+  assert.equal(separated.requiredReplayCalls, 4)
+  assert.equal(separated.requiredModelCalls, 84)
+
+  const tmp = mkdtempSync(join(tmpdir(), 'dsh-demo-budget-matrix-'))
+  try {
+    const dbPath = join(tmp, 'minishop.sqlite')
+    const wsDir = join(tmp, 'ws')
+    const tasks = loadTasks({ quick: true })
+    const envInfo = prepareEnvironment({ dbPath, workspaceDir: wsDir, seed: tasks.seed, rootDir: tmp })
+    const bins = resolveCoreBins()
+    const toolEnv = {
+      DSH_REPLAY_BIN: MOCK_REPLAY_BIN,
+      DSH_EVAL_BIN: bins.eval,
+      DSH_READER_BIN: bins.reader,
+      MINISHOP_DB: envInfo.db.path,
+      MINISHOP_DB_SHA256: envInfo.db.sha256
+    }
+
+    const baseCampaign = {
+      version: 1,
+      campaign: 'budget-matrix',
+      project: 'budget-matrix',
+      repeats: 1,
+      selectionPolicy: 'pareto',
+      baselineMode: 'seed',
+      seedVariant: { system: readFileSync(join(DEMO_ROOT, 'harness', 'baseline', 'system.md'), 'utf8').trim() },
+      tasks: tasks.search.map(t => ({ id: t.id, sessionId: `session-minishop-${t.id}`, turn: 1, spec: EVAL_SPEC_PATH, maxSteps: 6 })),
+      validation: {
+        repeats: 1,
+        baselineMode: 'seed',
+        tasks: tasks.validation.map(t => ({ id: t.id, sessionId: `session-minishop-${t.id}`, turn: 1, spec: EVAL_SPEC_PATH, maxSteps: 6 }))
+      },
+      proposer: {
+        command: [process.execPath, join(DEMO_ROOT, 'proposers', 'deterministic.mjs')],
+        maxProposalsPerRound: 1,
+        timeoutMs: 30000
+      },
+      reports: { enabled: false, formats: ['md'] }
+    }
+
+    const runCase = (label, maxTotalModelCalls, maxReplayCalls) => {
+      const caseDir = join(tmp, label)
+      mkdirSync(caseDir, { recursive: true })
+      const campaignPath = join(caseDir, 'campaign.yaml')
+      const archiveDir = join(caseDir, 'archive')
+      writeFileSync(campaignPath, stringifyYaml({
+        ...baseCampaign,
+        budget: { maxRounds: 2, maxCandidates: 1, maxReplayCalls, maxConsecutiveErrors: 2 }
+      }), 'utf8')
+      const res = runBudgetedOrchestratorLoop({
+        orchestratorBin: bins.orchestrator,
+        campaignPath,
+        archiveDir,
+        recordBudget: { arms: 3, armsWithUsage: 0, armsMissingUsage: 3, modelCalls: 12, usage: {} },
+        model: 'deepseek-flash',
+        targetMaxCandidates: 2,
+        stepPerCandidate: true,
+        maxTotalModelCalls,
+        repeats: 1,
+        maxSteps: 6,
+        maxReplayCalls,
+        toolEnv
+      })
+      return { res, archiveDir }
+    }
+
+    // 3-row matrix from review report (all must evaluate both candidates without false budget guard stop)
+    for (const [label, callCap, replayCap] of [
+      ['cap-108-10', 108, 10],
+      ['cap-132-10', 132, 10],
+      ['cap-108-6', 108, 6]
+    ]) {
+      const { res } = runCase(label, callCap, replayCap)
+      assert.equal(res.guardTriggered, false, `${label}: unexpected guardTriggered (${res.guardReason})`)
+      assert.equal(res.state.budgetUsed.candidates, 2, `${label}: expected 2 candidates evaluated`)
+      assert.equal(res.state.budgetUsed.replayCalls, 6, `${label}: expected 6 replay calls`)
+    }
+
+    // Low budget (60 total calls: 12 recorded + ~21 for cand 1 = 33, leaving 27 < 36 needed for cand 2) must stop safely
+    const { res: lowRes } = runCase('cap-60-10', 60, 10)
+    assert.equal(lowRes.guardTriggered, true)
+    assert.match(lowRes.guardReason, /before candidate 2\/2/)
+    assert.equal(lowRes.state.budgetUsed.candidates, 1)
+    assert.equal(existsSync(join(tmp, 'cap-60-10', 'archive', 'state.json')), true)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('regression: 9/9 missing reasoningTokens preserves null and distinguishes billableUsageComplete vs telemetryComplete', async () => {
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { computeCombinedBudgetSummary, rehydrateRecordBudget } = await import('../scripts/lib/campaign-builder.mjs')
+
+  const tmp = mkdtempSync(join(tmpdir(), 'dsh-demo-null-reason-'))
+  try {
+    const recUsage = { inputTokens: 1000, cacheReadTokens: 200, cacheWriteTokens: 0, outputTokens: 300, reasoningTokens: null }
+    const recordBudget = rehydrateRecordBudget([
+      { modelCalls: 2, usage: recUsage },
+      { modelCalls: 2, usage: recUsage },
+      { modelCalls: 2, usage: recUsage }
+    ], 6)
+    const archiveDir = join(tmp, 'archive')
+    const taskDir = join(archiveDir, 'candidates', 'c1', 'tasks', 't1')
+    mkdirSync(taskDir, { recursive: true })
+    writeFileSync(join(archiveDir, 'state.json'), JSON.stringify({ candidates: [{ id: 'seed' }, { id: 'c1' }] }), 'utf8')
+    writeFileSync(join(taskDir, 'replay-compare.json'), JSON.stringify({
+      arms: Array.from({ length: 6 }, () => ({
+        modelCalls: 2,
+        usage: { inputTokens: 500, cacheReadTokens: 100, cacheWriteTokens: 0, outputTokens: 150, reasoningTokens: null }
+      }))
+    }), 'utf8')
+
+    const summary = computeCombinedBudgetSummary({
+      recordBudget,
+      archiveDir,
+      model: 'deepseek-flash'
+    })
+    assert.equal(summary.totalArms, 9)
+    assert.equal(summary.armsWithUsage, 9)
+    assert.equal(summary.armsMissingUsage, 0)
+    assert.equal(summary.billableUsageComplete, true)
+    assert.equal(summary.telemetryComplete, false)
+    assert.equal(summary.usageComplete, false)
+    assert.equal(summary.usage.reasoningTokens, null)
+    assert.equal(summary.usageMissingCounts.reasoningTokens, 9)
+    assert.equal(summary.usageMissingCounts.inputTokens, 0)
+    assert.equal(summary.usage.inputTokens, 6000)
+    assert.equal(summary.costKnown, true)
+    assert.equal(summary.replay.telemetryComplete, false)
+    assert.equal(summary.replay.billableUsageComplete, true)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 

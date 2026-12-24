@@ -34,6 +34,7 @@
     "minimal": "node --disable-warning=ExperimentalWarning scripts/run.mjs minimal",
     "autonomous": "node --disable-warning=ExperimentalWarning scripts/run.mjs autonomous",
     "report": "node --disable-warning=ExperimentalWarning scripts/run.mjs report",
+    "export": "node --disable-warning=ExperimentalWarning scripts/run.mjs export",
     "reset": "node --disable-warning=ExperimentalWarning scripts/reset.mjs",
     "generate:db": "node --disable-warning=ExperimentalWarning datasets/minishop/generate.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",

@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { dirname, relative } from 'node:path'
 
 function escapeHtml(text) {
   return String(text ?? '')
@@ -21,39 +22,94 @@ function fmtRate(metrics, taskCount) {
   return `${(metrics.passRate * 100).toFixed(1)}%`
 }
 
-export function renderSummaryMarkdown(summary) {
+function fmtModelLabel(name, source) {
+  if (!name) return 'unknown'
+  return source === 'inferred' ? `${name} (inferred)` : name
+}
+
+function fmtPairedDelta(cand) {
+  if (!cand || cand.id === 'seed' || (!cand.pairedDelta && !cand.pairedBaselineMetrics)) return '—'
+  const d = cand.pairedDelta?.passRate
+  const b = cand.pairedBaselineMetrics?.passRate
+  const dStr = typeof d === 'number' && Number.isFinite(d)
+    ? `${d > 0 ? '+' : ''}${(d * 100).toFixed(1)}pp`
+    : 'N/A'
+  const bStr = typeof b === 'number' && Number.isFinite(b)
+    ? `${(b * 100).toFixed(1)}%`
+    : 'N/A'
+  return `${dStr} (vs ${bStr})`
+}
+
+function toRelativeArtifactPath(filePath, baseDir) {
+  if (!filePath) return ''
+  if (!baseDir) return String(filePath).replaceAll('\\', '/')
+  const rel = relative(baseDir, filePath).replaceAll('\\', '/')
+  return rel || '.'
+}
+
+function formatMissingTelemetryFields(budgetSummary) {
+  const counts = budgetSummary?.usageMissingCounts
+  if (!counts || typeof counts !== 'object') return []
+  return Object.entries(counts).filter(([, n]) => typeof n === 'number' && n > 0)
+}
+
+export function renderSummaryMarkdown(summary, { baseDir = null } = {}) {
   const outcome = summary.outcome ?? { search: 'inconclusive', validation: null, holdout: null, overall: 'inconclusive' }
+  const valPassed = Array.isArray(outcome.validationPassedCandidates) ? outcome.validationPassedCandidates : []
+  const hasPairedDeltas = (summary.candidates ?? []).some(c => c.pairedDelta || c.pairedBaselineMetrics)
   const lines = [
     `# DSH Agent RSI Demo — ${summary.mode.toUpperCase()}${summary.quick ? ' (QUICK)' : ''} Report`,
     '',
+    ...(summary.runId ? [`- **Run ID**: \`${summary.runId}\``] : []),
     `- **Generated at**: ${summary.finishedAt}`,
     `- **Mode**: \`${summary.mode}\`${summary.simulated ? ' (simulated offline model against real SQLite DB)' : ' (live DSH execution)'}`,
     `- **Optimization level**: ${summary.optimizationLevel ?? 'L1 (preset selection)'}`,
     `- **Dataset**: MiniShop SQLite (seed \`${summary.seed}\`, ${summary.splits.search} search / ${summary.splits.validation} validation / ${summary.splits.holdout} holdout)`,
     `- **DB integrity**: ${summary.dbIntegrity?.verified ? `verified (\`${summary.dbIntegrity.initialSha256.slice(0, 12)}\`)` : 'NOT VERIFIED'}`,
     `- **Stop reason**: \`${summary.stopReason}\``,
-    `- **Best candidate**: \`${summary.bestCandidateId ?? 'none'}\``,
+    `- **Validation passed**: ${valPassed.length > 0 ? valPassed.map(id => `\`${id}\``).join(', ') : 'none'}`,
+    `- **Final selected**: \`${summary.bestCandidateId ?? 'none'}\`${outcome.selectionReason ? ` (\`${outcome.selectionReason}\`)` : ''}`,
     `- **Verdict**: \`${outcome.overall}\` (search: \`${outcome.search}\`, validation: \`${outcome.validation ?? '—'}\`, holdout: \`${outcome.holdout ?? 'skipped'}\`)`,
     `- **Outcome**: ${summary.headline}`
   ]
   if (summary.models) {
     const m = summary.models
     const alignStr = m.aligned === true ? 'aligned' : m.aligned === false ? 'MISMATCH' : 'unknown'
-    lines.push(`- **Models**: record=\`${m.record ?? 'unknown'}\`, evaluate=\`${m.evaluate ?? 'unknown'}\` (${alignStr})`)
+    const recLabel = fmtModelLabel(m.record, m.recordSource)
+    const evalLabel = fmtModelLabel(m.evaluate, m.evaluateSource)
+    lines.push(`- **Models**: record=\`${recLabel}\`, evaluate=\`${evalLabel}\` (${alignStr})`)
   }
+  const headerCols = [
+    'Candidate',
+    'Status',
+    'Stage',
+    'Search Pass Rate',
+    ...(hasPairedDeltas ? ['Paired Δ'] : []),
+    'Validation Pass Rate',
+    'Hypothesis'
+  ]
   lines.push(
     '',
     '## Candidates',
     '',
-    '| Candidate | Status | Stage | Search Pass Rate | Validation Pass Rate | Hypothesis |',
-    '| --- | --- | --- | --- | --- | --- |'
+    `| ${headerCols.join(' | ')} |`,
+    `| ${headerCols.map(() => '---').join(' | ')} |`
   )
 
   for (const c of summary.candidates) {
     const searchStr = fmtRate(c.metrics, summary.splits.search)
     const valStr = c.validation?.metrics ? fmtRate(c.validation.metrics, summary.splits.validation) : '—'
     const hyp = (c.hypothesis ?? '—').replaceAll('|', '\\|').replaceAll('\n', ' ')
-    lines.push(`| \`${c.id}\` | \`${c.status}\` | \`${c.stage ?? 'full'}\` | ${searchStr} | ${valStr} | ${hyp} |`)
+    const row = [
+      `\`${c.id}\``,
+      `\`${c.status}\``,
+      `\`${c.stage ?? 'full'}\``,
+      searchStr,
+      ...(hasPairedDeltas ? [fmtPairedDelta(c)] : []),
+      valStr,
+      hyp
+    ]
+    lines.push(`| ${row.join(' | ')} |`)
   }
 
   lines.push('', '## Holdout Verification (Fresh Seed)', '')
@@ -67,13 +123,16 @@ export function renderSummaryMarkdown(summary) {
       `- **Reason**: ${h.reason ?? '—'}`
     )
   } else {
-    lines.push('- Holdout verification was skipped (no non-seed candidate admitted or stopped by budget guard).')
+    const skipMsg = outcome.holdoutSkipMessage ?? 'Holdout verification was not run.'
+    const skipTag = outcome.holdoutSkipReason ? ` (\`${outcome.holdoutSkipReason}\`)` : ''
+    lines.push(`- Skipped${skipTag}: ${skipMsg}`)
   }
 
   if (summary.budgetSummary) {
     const b = summary.budgetSummary
+    const missingFields = formatMissingTelemetryFields(b)
     lines.push('', '## Execution & Budget Summary', '')
-    lines.push(`- **Task executions (arms)**: ${b.totalArms} (usage reported: ${b.armsWithUsage ?? 0}/${b.totalArms})`)
+    lines.push(`- **Task executions (arms)**: ${b.totalArms} (billable usage reported: ${b.armsWithUsage ?? 0}/${b.totalArms})`)
     lines.push(`- **Recorded model calls**: ${b.totalModelCalls}`)
     if (b.costKnown && typeof b.estimatedCostUsd === 'number') {
       lines.push(`- **Estimated total cost**: $${b.estimatedCostUsd.toFixed(4)} (${b.rateSource})`)
@@ -81,6 +140,10 @@ export function renderSummaryMarkdown(summary) {
       lines.push(`- **Estimated total cost**: unknown/partial (known floor $${b.knownCostUsd.toFixed(4)}, missing usage or unmetered proposer; ${b.rateSource ?? 'unknown rate'})`)
     } else {
       lines.push(`- **Estimated total cost**: N/A (${b.rateSource ?? 'missing usage or unknown model rate'})`)
+    }
+    if (missingFields.length > 0) {
+      const detail = missingFields.map(([k, n]) => `${k}=${n}/${b.totalArms}`).join(', ')
+      lines.push(`- **Telemetry completeness**: partial (missing ${detail}; billableUsageComplete=\`${Boolean(b.billableUsageComplete)}\`, telemetryComplete=\`${Boolean(b.telemetryComplete)}\`). Unreported optional fields do not imply extra billing.`)
     }
     if (b.replay) {
       const rCost = b.replay.costKnown && typeof b.replay.estimatedCostUsd === 'number'
@@ -110,7 +173,8 @@ export function renderSummaryMarkdown(summary) {
   if (summary.reportFiles?.length) {
     lines.push('', '## Generated Artifacts', '')
     for (const f of summary.reportFiles) {
-      lines.push(`- \`${f}\``)
+      const rel = toRelativeArtifactPath(f, baseDir)
+      lines.push(`- [${rel}](${rel})`)
     }
   }
 
@@ -124,8 +188,10 @@ export function renderSummaryMarkdown(summary) {
   return lines.join('\n')
 }
 
-export function renderSummaryHtml(summary) {
+export function renderSummaryHtml(summary, { baseDir = null } = {}) {
   const outcome = summary.outcome ?? { search: 'inconclusive', validation: null, holdout: null, overall: 'inconclusive' }
+  const valPassed = Array.isArray(outcome.validationPassedCandidates) ? outcome.validationPassedCandidates : []
+  const hasPairedDeltas = (summary.candidates ?? []).some(c => c.pairedDelta || c.pairedBaselineMetrics)
   const rows = summary.candidates.map(c => {
     const searchStr = fmtRate(c.metrics, summary.splits.search)
     const valStr = c.validation?.metrics ? fmtRate(c.validation.metrics, summary.splits.validation) : '—'
@@ -135,6 +201,7 @@ export function renderSummaryHtml(summary) {
       <td><span class="badge ${badgeClass}">${escapeHtml(c.status)}</span></td>
       <td><code>${escapeHtml(c.stage ?? 'full')}</code></td>
       <td>${escapeHtml(searchStr)}</td>
+      ${hasPairedDeltas ? `<td>${escapeHtml(fmtPairedDelta(c))}</td>` : ''}
       <td>${escapeHtml(valStr)}</td>
       <td>${escapeHtml(c.hypothesis ?? '—')}</td>
     </tr>`
@@ -155,13 +222,17 @@ export function renderSummaryHtml(summary) {
         <div class="card"><div class="label">Candidate (${escapeHtml(summary.holdout.candidateId)})</div><div class="value">${escapeHtml(fmtRate(summary.holdout.candidateMetrics, summary.splits.holdout))}</div></div>
       </div>
       <p class="muted">${escapeHtml(summary.holdout.reason ?? '')}</p>`
-    : '<p class="muted">Holdout verification was skipped (no non-seed candidate admitted or stopped by budget guard).</p>'
+    : `<p class="muted">Skipped${outcome.holdoutSkipReason ? ` (<code>${escapeHtml(outcome.holdoutSkipReason)}</code>)` : ''}: ${escapeHtml(outcome.holdoutSkipMessage ?? 'Holdout verification was not run.')}</p>`
 
   const formatBudgetCost = b => {
     if (b.costKnown && typeof b.estimatedCostUsd === 'number') return '$' + escapeHtml(b.estimatedCostUsd.toFixed(4))
     if (typeof b.knownCostUsd === 'number') return `partial $${escapeHtml(b.knownCostUsd.toFixed(4))}`
     return 'N/A'
   }
+  const missingFields = summary.budgetSummary ? formatMissingTelemetryFields(summary.budgetSummary) : []
+  const missingTelemetryHtml = missingFields.length > 0
+    ? `<p class="muted"><strong>Telemetry completeness:</strong> partial (missing ${escapeHtml(missingFields.map(([k, n]) => `${k}=${n}/${summary.budgetSummary.totalArms}`).join(', '))}; billableUsageComplete=<code>${escapeHtml(String(Boolean(summary.budgetSummary.billableUsageComplete)))}</code>, telemetryComplete=<code>${escapeHtml(String(Boolean(summary.budgetSummary.telemetryComplete)))}</code>). Unreported optional fields do not imply extra billing.</p>`
+    : ''
   const budgetHtml = summary.budgetSummary
     ? `<h2>Execution &amp; Budget Summary</h2>
        <div class="grid">
@@ -169,12 +240,13 @@ export function renderSummaryHtml(summary) {
          <div class="card"><div class="label">Recorded Model Calls</div><div class="value">${escapeHtml(summary.budgetSummary.totalModelCalls)}</div>${summary.budgetSummary.proposer ? `<div class="muted">proposer: ${escapeHtml(summary.budgetSummary.proposer.calls)} (${escapeHtml(summary.budgetSummary.proposer.unmeteredCalls ?? 0)} unmetered)</div>` : ''}</div>
          <div class="card"><div class="label">Estimated Total Cost</div><div class="value">${formatBudgetCost(summary.budgetSummary)}</div><div class="muted">costKnown: ${escapeHtml(String(Boolean(summary.budgetSummary.costKnown)))}</div></div>
        </div>
+       ${missingTelemetryHtml}
        <p class="muted">Hard limits: <code>maxSteps</code>, <code>maxRounds</code>, <code>maxCandidates</code>, <code>maxReplayCalls</code>. Estimated/soft guards: <code>--max-total-model-calls</code>, <code>--max-cost-usd</code> (checked between tasks and candidates; proposer cost tracked separately).</p>
        ${summary.budgetSummary.guardTriggered ? `<p class="muted"><strong>Budget guard triggered:</strong> ${escapeHtml(summary.budgetSummary.guardReason ?? 'limit reached')}</p>` : ''}`
     : ''
 
   const modelsHtml = summary.models
-    ? ` · Record: <code>${escapeHtml(summary.models.record ?? 'unknown')}</code> · Eval: <code>${escapeHtml(summary.models.evaluate ?? 'unknown')}</code>${summary.models.aligned === false ? ' <strong>(model mismatch)</strong>' : ''}`
+    ? ` · Record: <code>${escapeHtml(fmtModelLabel(summary.models.record, summary.models.recordSource))}</code> · Eval: <code>${escapeHtml(fmtModelLabel(summary.models.evaluate, summary.models.evaluateSource))}</code>${summary.models.aligned === false ? ' <strong>(model mismatch)</strong>' : ''}`
     : ''
 
   const failureItems = Object.entries(summary.failureCategories ?? {})
@@ -183,7 +255,10 @@ export function renderSummaryHtml(summary) {
     .join('')
 
   const artifactItems = (summary.reportFiles ?? [])
-    .map(f => `<li><code>${escapeHtml(f)}</code></li>`)
+    .map(f => {
+      const rel = toRelativeArtifactPath(f, baseDir)
+      return `<li><a href="${escapeHtml(rel)}"><code>${escapeHtml(rel)}</code></a></li>`
+    })
     .join('')
 
   const dbBadge = summary.dbIntegrity?.verified
@@ -214,6 +289,7 @@ export function renderSummaryHtml(summary) {
   .badge.fail { background: #ef444424; color: #b91c1c; }
   .badge.warn { background: #f59e0b29; color: #92400e; }
   .muted { opacity: 0.78; font-size: 0.92rem; }
+  a { color: inherit; }
   @media (prefers-color-scheme: dark) {
     .badge.ok { color: #6ee7b7; }
     .badge.seed { color: #a5b4fc; }
@@ -228,16 +304,18 @@ export function renderSummaryHtml(summary) {
     <span class="badge ${verdictBadgeClass}">${escapeHtml(outcome.overall)}</span>
     <strong> ${escapeHtml(summary.headline)}</strong>
     <div class="muted">
-      Generated: ${escapeHtml(summary.finishedAt)} · Seed: <code>${escapeHtml(summary.seed)}</code> ·
+      ${summary.runId ? `Run ID: <code>${escapeHtml(summary.runId)}</code> · ` : ''}Generated: ${escapeHtml(summary.finishedAt)} · Seed: <code>${escapeHtml(summary.seed)}</code> ·
       Level: <code>${escapeHtml(summary.optimizationLevel ?? 'L1 (preset selection)')}</code> ·
       Mode: <code>${escapeHtml(summary.mode)}</code>${summary.simulated ? ' (simulated offline model against real SQLite)' : ' (live DSH execution)'} ·
+      Validation passed: <code>${escapeHtml(valPassed.length > 0 ? valPassed.join(', ') : 'none')}</code> ·
+      Selected: <code>${escapeHtml(summary.bestCandidateId ?? 'none')}</code>${outcome.selectionReason ? ` (<code>${escapeHtml(outcome.selectionReason)}</code>)` : ''} ·
       ${dbBadge}${modelsHtml}
     </div>
   </div>
 
   <h2>Candidates</h2>
   <table>
-    <thead><tr><th>Candidate</th><th>Status</th><th>Stage</th><th>Search</th><th>Validation</th><th>Hypothesis</th></tr></thead>
+    <thead><tr><th>Candidate</th><th>Status</th><th>Stage</th><th>Search</th>${hasPairedDeltas ? '<th>Paired Δ</th>' : ''}<th>Validation</th><th>Hypothesis</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
 
@@ -253,6 +331,6 @@ export function renderSummaryHtml(summary) {
 }
 
 export function writeDemoReports(summary, { mdPath, htmlPath }) {
-  writeFileSync(mdPath, renderSummaryMarkdown(summary), 'utf8')
-  writeFileSync(htmlPath, renderSummaryHtml(summary), 'utf8')
+  writeFileSync(mdPath, renderSummaryMarkdown(summary, { baseDir: dirname(mdPath) }), 'utf8')
+  writeFileSync(htmlPath, renderSummaryHtml(summary, { baseDir: dirname(htmlPath) }), 'utf8')
 }
