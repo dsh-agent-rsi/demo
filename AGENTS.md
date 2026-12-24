@@ -14,7 +14,7 @@ Run reproducible Agent Harness RSI experiments on the local MiniShop SQLite data
    ```bash
    npm run doctor -- --json
    ```
-   Check `modes.<mode>.runtimeAvailable`, `providerConfigured`, `authenticationVerified` (`"not_checked"` by default), `proposerConfigured`, and `readyToExecute`.
+   Check `commandAvailability`, `credentialHints` (existence-only; never reads secrets), `authCheck` (`"not_checked"` by default; `--verify-auth` is `cli_probe_only` / `dsh --help` only), and `modes.<mode>.{runtimeAvailable,providerConfigured,authenticationVerified,proposerConfigured,readyToExecute}`.
 
 2. **Preview execution count and cost (safe default, zero API cost)**:
    ```bash
@@ -27,9 +27,10 @@ Run reproducible Agent Harness RSI experiments on the local MiniShop SQLite data
    ```bash
    npm run offline -- --json
    ```
-   Inspect `outcome` (`search`, `validation`, `holdout`, `overall`), `models`, `dbIntegrity.verified`, `budgetSummary` (`costKnown`, `knownCostUsd`, `replay`, `proposer`), `candidates`, and `reportFiles`.
+   Inspect `runId`, `outcome` (`search`, `validation`, `holdout`, `overall`, `validationPassedCandidates`, `selectedCandidateId`, `selectionReason`, `holdoutSkipReason`), `models` (`recordSource`, `evaluateSource`, `aligned`), `dbIntegrity.verified`, `budgetSummary` (`costKnown`, `knownCostUsd`, `billableUsageComplete`, `telemetryComplete`, `usageMissingCounts`, `replay`, `proposer`), `candidates`, and `reportFiles` (relative links).
 
 4. **Run live RSI only when explicitly requested and budgeted (requires `--live`)**:
+   *(Optional flags: `--run-id <ID>` to label a run under `.demo/runs/<mode>/<runId>/`, and `--no-early-stop` to keep optimizing for efficiency after a 100% Search pass rate.)*
    - Quick mode (12 max executions, L1 preset selection):
      ```bash
      npm run quick -- --live --account --max-total-model-calls 60 --json
@@ -43,7 +44,13 @@ Run reproducible Agent Harness RSI experiments on the local MiniShop SQLite data
      DSH_DEMO_PROPOSER_CMD="<cmd>" npm run autonomous -- --live --account --max-total-model-calls 300 --json
      ```
 
-5. **Reset generated state safely when done**:
+5. **Export a portable copy before resetting (if you need to keep reports)**:
+   ```bash
+   npm run export -- --out ./saved-run
+   ```
+   Copies `reports/`, `archive/` (excluding `wt/`), and metadata with portable relative links.
+
+6. **Reset generated state safely when done**:
    ```bash
    npm run reset
    ```
@@ -52,9 +59,11 @@ Run reproducible Agent Harness RSI experiments on the local MiniShop SQLite data
 ## Hard Boundaries (Never Violate)
 
 - **Never report a `maintained` tie as an improvement.** Always read `outcome.overall` / `outcome.search` / `outcome.validation` / `outcome.holdout`.
-- **Never treat missing token usage or unmetered proposer calls as `$0`.** Check `budgetSummary.costKnown` and `budgetSummary.proposer.unmeteredCalls`.
+- **Never conflate `validationPassedCandidates` with `selectedCandidateId`.** When `seed` wins an Occam tie-break, check `outcome.selectionReason` (`"seed_preferred_over_admitted"`) and `outcome.holdoutSkipReason` (`"seed_preferred"`).
+- **Never treat missing token usage or unmetered proposer calls as `$0`.** Check `budgetSummary.costKnown`, `budgetSummary.billableUsageComplete`, `budgetSummary.telemetryComplete`, `budgetSummary.usageMissingCounts`, and `budgetSummary.proposer.unmeteredCalls`. Never coerce missing optional telemetry (e.g. `reasoningTokens: null`) to `0` or claim it implies extra billing.
+- **Never treat config-inferred model names as runtime-observed.** Inspect `models.recordSource` / `models.evaluateSource` and `models.aligned` (`null` when runtime observations are absent).
 - **Do NOT read or leak `evaluators/answers.json` or Holdout tasks** when acting as a proposer.
-- **Do NOT modify `evaluators/*`, `datasets/minishop/*`, or `.demo/runs/*/archive/candidates/*/harness/*`** during an active campaign — `freezeEvalSpecs` and `verifyHarnessSnapshot` fail closed.
+- **Do NOT modify `evaluators/*`, `datasets/minishop/*`, or `.demo/runs/*/*/archive/candidates/*/harness/*`** during an active campaign — `freezeEvalSpecs` and `verifyHarnessSnapshot` fail closed.
 - **Do NOT bypass `harness/tools/readonly-sql.mjs`**, `--permission-mode read-only`, or the `readonly-workspace` diff gate.
 - **Note**: `dsh-replay record` ignores `--max-steps`; `--max-steps` applies to `compare`/`run` branches only.
 - **Note on optimization tiers**: `offline`/`quick`/`minimal` are **L1** (preset selection). `autonomous` targets **L2** (dynamic prompt generation). **L3** (structural/tool/multi-agent harness rewriting) is out of scope for this starter demo.

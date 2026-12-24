@@ -65,20 +65,21 @@ npm run minimal -- --live --account --max-cost-usd 0.50
 # 6. Autonomous L2 optimization with an external CLI proposer
 # DSH_DEMO_PROPOSER_CMD="claude -p" npm run autonomous -- --live --account --max-total-model-calls 300
 
-# 7. Inspect latest report or safely reset .demo/
+# 7. Inspect latest report (per-run under .demo/runs/<mode>/<runId>/), export portable copy, or safely reset .demo/
 npm run report
+npm run export -- --out ./saved-run
 npm run reset
 ```
 
 ## Outcome Verdicts (No False "Improvement" on Ties)
 
-Every report separates **admission status** (`admitted`, `rejected`, `inconclusive`, `error`) from the **scientific outcome verdict** (reporting `search`, `validation`, `holdout`, and `overall` separately):
+Every report separates **admission status** (`admitted`, `rejected`, `inconclusive`, `error`) from **candidate selection** (`validationPassedCandidates`, `admittedCandidates`, `selectedCandidateId`, `selectionReason`, `holdoutSkipReason`) and the **scientific outcome verdict** (reporting `search`, `validation`, `holdout`, and `overall` separately):
 
 | Verdict | Meaning |
 | --- | --- |
 | `improved` | Pass rate increased over baseline |
 | `cost_improved` | Pass rate tied within `epsilon`, with strictly lower steps or output tokens (> 1% reduction) and no regression on either axis |
-| `maintained` | Pass rate tied with no meaningful cost improvement (never reported as "verified improvement") |
+| `maintained` | Pass rate tied with no meaningful cost improvement (never reported as "verified improvement"). When a validation-passing candidate ties `seed` and `seed` wins Occam tie-breaking, reports `selectionReason: "seed_preferred_over_admitted"` and `holdoutSkipReason: "seed_preferred"` instead of "no candidate passed". |
 | `regressed` | Pass rate dropped or a paired regression occurred |
 | `inconclusive` | Error, incomplete metrics, or unverified holdout |
 
@@ -88,9 +89,15 @@ Every report separates **admission status** (`admitted`, `rejected`, `inconclusi
 - **Multi-layer DB guard**: `harness/tools/readonly-sql.mjs` enforces comment/literal/quoted-identifier SQL validation, write-keyword blocking, `readOnly: true`, and `PRAGMA query_only = ON`.
 - **Workspace & DB integrity**: `evaluators/evaluation.yaml` enforces `readonly-workspace` (`type: diff`, `max_files: 0`, `required: true`). Canonical SHA-256 hashes of MiniShop SQLite are verified after each recorded task, inside `evaluators/sql-result.mjs` (failing with `db_tampered`), and after campaign completion.
 - **External proposer isolation**: `proposers/external.mjs` runs external CLI optimizers in a disposable temporary `cwd`, not the repo root, and logs per-invocation telemetry separately to `proposer-usage.jsonl`.
+- **Layered `doctor` readiness**: `npm run doctor` separates `commandAvailability` (`dsh` CLI availability), `credentialHints` (existence-only check including `.credentials.yaml`, `.credentials.yml`, `credentials.*`, `auth.json`, `account.json`, and `settings.yaml` — never reading or printing secrets), and `authCheck` (`--verify-auth` performs a `dsh --help` CLI probe only, reported as `cli_probe_only`, not live account verification). Table column shows `CredHint` instead of `Provider`.
 - **Hard limits vs. estimated/soft budget guards**:
   - **Hard execution limits**: `dsh-replay --max-steps` (on `compare`/`run` branches) and `dsh-orchestrator` `budget.maxRounds` / `maxCandidates` / `maxReplayCalls`.
-  - **Estimated/soft guards**: `--max-total-model-calls` and `--max-cost-usd` are checked before each record task, before/after each candidate (stepping `maxCandidates` one at a time), and before Holdout. Missing token usage or unmetered external proposer calls fail closed to `costKnown: false` (`estimatedCostUsd: null`), never `$0`.
+  - **Per-candidate budget recalculation**: Between rounds, `demo` recomputes remaining replay requirements (`computeCandidateReplayRequirements`: Search tasks, canary reuse vs. extra calls, Validation tasks, and Holdout reserve) from actual consumed calls and checks `orchestrator`'s `budgetExhaustedDimension === "maxReplayCalls"` (with fallback for `orchestrator@0.4.0`), preventing premature multi-candidate stops while still halting safely on low budgets.
+  - **Estimated/soft guards & early stop**: `--max-total-model-calls` and `--max-cost-usd` are checked before each record task, before/after each candidate, and before Holdout (note: the upper-bound estimate assumes `maxSteps` on record arms even though `dsh-replay record` ignores `--max-steps`). The built-in deterministic proposer only triggers 100% Search pass-rate early stop for eligible, validation-passing candidates; pass `--no-early-stop` (`DSH_DEMO_STOP_ON_PERFECT=0`) to keep optimizing for efficiency.
+- **Honest token telemetry & model provenance**:
+  - Usage accounting tracks missing counts per field (`usageMissingCounts`), keeping all-`null` optional fields (such as unreported `reasoningTokens: null`) as `null` — never coerced to `0`. `billableUsageComplete` (billing-required fields) is separated from `telemetryComplete` / `usageComplete` (all 5 fields); unreported optional telemetry does not imply extra billing. Missing billable usage or unmetered external proposer calls fail closed to `costKnown: false` (`estimatedCostUsd: null`), never `$0`.
+  - `models` separates runtime-observed `arm.model` from config-inferred `arm.variant.model` (`recordSource` / `evaluateSource`: `"observed" | "inferred" | "unknown"`), scans Holdout `replay-compare.json` artifacts, labels inferred values explicitly, and reports `aligned: null` unless both sides are runtime-observed.
+- **Per-run isolation & portable export**: Each run writes to `.demo/runs/<mode>/<runId>/` (override with `--run-id <ID>`). Generated HTML/Markdown reports use relative POSIX links, and `npm run export -- --out <DIR> [--mode <MODE>] [--run-id <ID>] [--force]` copies `reports/`, `archive/` (excluding `wt/`), and metadata with portable relative links so reports keep working after `npm run reset`.
 - **Known limits**:
   - `dsh-replay record` does **not** accept `--max-steps`; `--max-steps` is enforced on all `compare` / `run` branches.
   - Passing `--provider` / `--model` / `--reasoning-effort` forwards overrides natively to `dsh-replay record` (`replay >= 0.4.0`, with graceful fallback on older `0.2.1` installs) while reporting both `models.record` and `models.evaluate` in the report.
@@ -109,14 +116,17 @@ Runtime directories initialized by `@dsh-agent-rsi/demo` contain a `.dsh-demo-ro
 
 | Command | Description |
 | --- | --- |
-| `npm run doctor` | Layered check: `Runtime`, `Provider`, `Auth` (`not_checked` by default), `Proposer`, `Ready` |
+| `npm run doctor` | Layered check: `Runtime`, `CredHint` (existence-only), `Auth` (`not_checked` by default; `--verify-auth` is `cli_probe_only`), `Proposer`, `Ready` |
 | `npm run offline` | Free end-to-end RSI verification (real SQLite + real `eval`/`reader`/`orchestrator`) |
 | `npm run quick` | Preview 12-execution `quick` plan; add `-- --live` (PowerShell: `npm.cmd run quick -- --live`) to run |
-| `npm run minimal` | Preview full `6/3/3` plan with Canary screening; add `-- --live` to run |
+| `npm run minimal` | Preview full `6/3/3` plan with Canary screening; add `-- --live` to run (`--no-early-stop` for efficiency runs) |
 | `npm run autonomous` | Preview external CLI L2 plan; add `-- --live` (`DSH_DEMO_PROPOSER_CMD`) to run |
-| `npm run report` | Display verdict (`search`/`validation`/`holdout`), models, DB integrity, and report paths |
+| `npm run report` | Display `Run ID`, verdict (`search`/`validation`/`holdout`), selection/skip reasons, models, telemetry, DB integrity, and relative report paths |
+| `npm run export -- --out <DIR>` | Copy a run's `reports/`, `archive/` (excluding `wt/`), and metadata with portable relative links (`--mode`, `--run-id`, `--force`) |
 | `npm run reset` | Marker-verified safe cleanup of known demo artifacts |
 | `npm test` | Run the full `node:test` suite |
+
+Key optional flags: `--run-id <ID>`, `--no-early-stop`, `--mode <MODE>` (for `export`), `--out <DIR>`, `--force`.
 
 ## License
 

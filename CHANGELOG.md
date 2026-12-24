@@ -5,6 +5,28 @@ All notable changes to `@dsh-agent-rsi/demo` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `npm run export` (`scripts/run.mjs export --out <DIR> [--mode <MODE>] [--run-id <ID>] [--force]`) to copy a run's `reports/`, `archive/` (excluding `wt/`), and metadata into a persistent directory with portable relative links and traversal/overlap/non-empty guards.
+- Per-run directory isolation under `.demo/runs/<mode>/<runId>/` with `--run-id <ID>` and `--mode <MODE>` flags (`scripts/lib/paths.mjs`).
+- `--no-early-stop` flag (and `DSH_DEMO_STOP_ON_PERFECT=0|false`) to disable the built-in proposer's 100% Search pass-rate early stop for efficiency-focused experiments.
+- Per-field missing telemetry tracking (`USAGE_TOKEN_FIELDS`, `createRecordBudget`, `usageMissingCounts`), separating `billableUsageComplete` (billing-required fields) from `telemetryComplete` / `usageComplete` (all 5 token fields).
+- Explicit outcome selection and skip diagnostics in `scripts/lib/outcome.mjs`: `selectedCandidateId`, `admittedCandidates`, `validationPassedCandidates`, `selectionReason`, `holdoutSkipReason`, and `holdoutSkipMessage`.
+- Model provenance tracking (`recordSource`, `evaluateSource`, `recordObserved`, `evaluateObserved`: `'observed' | 'inferred' | 'unknown'`) in `scripts/lib/campaign-builder.mjs`.
+
+### Changed
+- `scripts/doctor.mjs` now separates `commandAvailability`, `credentialHints` (existence-only checks including `.credentials.yaml`, `.credentials.yml`, `credentials.*`, `auth.json`, `account.json`, and `settings.yaml` without reading secrets), and `authCheck` (`--verify-auth` clearly labeled as `cli_probe_only` / `dsh --help` only); table header updated from `Provider` to `CredHint`.
+- `scripts/lib/progress.mjs` renders `Run ID`, separate `Validation passed` and `Final selected` (`selectionReason`), accurate `Skipped (<holdoutSkipReason>): <holdoutSkipMessage>`, `Paired Δ` when present, `(inferred)` model labels, missing telemetry field counts, and relative POSIX report links instead of runtime absolute paths.
+- Single-sourced CLI help version from `package.json` and documented that `maxModelCallsUpperBound` in `scripts/lib/pricing.mjs` assumes `maxSteps` for record arms even though `dsh-replay record` ignores `--max-steps`.
+
+### Fixed
+- Fixed multi-candidate budget loop premature stop by recomputing per-candidate replay requirements (`computeCandidateReplayRequirements`, accounting for canary reuse, Search, Validation, and Holdout reserve) between rounds and inspecting `orchestrator`'s `budgetExhaustedDimension === 'maxReplayCalls'` (with fallback for `orchestrator@0.4.0`).
+- Restricted deterministic proposer 100% pass-rate early stop (`isEligibleForPerfectEarlyStop`) to eligible, validation-passing candidates so validation-rejected candidates can no longer terminate search prematurely.
+- Fixed outcome reporting when `bestId === 'seed'` with admitted candidate(s) to report `overall: 'maintained'` with tie-break `selectionReason: 'seed_preferred_over_admitted'` and `holdoutSkipReason: 'seed_preferred'` instead of `inconclusive` / "no candidate passed".
+- Kept all-`null` optional token fields (e.g., 9/9 `reasoningTokens: null`) as `null` instead of coercing them to `0`, and noted that unreported optional telemetry does not imply extra billing.
+- Fixed `extractObservedModels` to return `aligned: null` unless both record and evaluate sides are runtime-observed (instead of falsely returning `aligned: true` on empty records with `account=true`), and included Holdout `replay-compare.json` artifacts.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added
