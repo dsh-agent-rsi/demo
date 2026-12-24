@@ -5,6 +5,17 @@ All notable changes to `@dsh-agent-rsi/demo` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-24
+
+### Added
+- Persistent Git proposer workspace option and Search-only `searchTaskSummaries` feedback in `proposers/external.mjs` and `scripts/lib/campaign-builder.mjs`.
+- Split macOS CI job into scheduled/manual `.github/workflows/ci-macos.yml` to avoid hosted ARM64 runner timeouts.
+
+### Changed
+- Upgraded core dependencies to `@dsh-agent-rsi/replay@0.4.0`, `@dsh-agent-rsi/eval@0.4.0`, and `@dsh-agent-rsi/orchestrator@0.4.0` (keeping `@dsh-agent-rsi/reader@0.3.0`).
+- Made paid modes (`quick`, `minimal`, `autonomous`) safe preview-by-default requiring explicit `--live`.
+- Hardened budget guards to fail closed on missing token usage or unmetered proposer calls, tightened validation verdict reporting, and aligned `README`, `README.zh-CN.md`, and `AGENTS.md` with AI-first positioning.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

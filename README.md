@@ -8,10 +8,10 @@ The fifth core repository of [`dsh-agent-rsi`](https://github.com/dsh-agent-rsi)
 
 Unlike the [static offline demo](https://github.com/dsh-agent-rsi/dsh-agent-rsi.github.io/tree/main/examples/offline-rsi-demo) (which replays pre-recorded JSON fixtures through `eval` and `reader`), this repository wires together all four core tools over JSON v1:
 
-- [`@dsh-agent-rsi/replay`](https://github.com/dsh-agent-rsi/replay) (`0.2.1`) — project-scoped Git checkpoints & controlled A/B forks
-- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval) (`0.3.0`) — isolated deterministic SQL result grading, `readonly-workspace` diff gate & statistical aggregation
+- [`@dsh-agent-rsi/replay`](https://github.com/dsh-agent-rsi/replay) (`0.4.0`) — project-scoped Git checkpoints, graded diagnostic inspection & controlled A/B forks
+- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval) (`0.4.0`) — isolated deterministic SQL result grading, `readonly-workspace` diff gate, cost accounting & statistical aggregation
 - [`@dsh-agent-rsi/reader`](https://github.com/dsh-agent-rsi/reader) (`0.3.0`) — XSS-isolated HTML & Markdown reports
-- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator) (`0.3.2`) — trust-region mutation budgets, immutable harness snapshots, L0 preflight, L1 **Canary** fast-fail screening, Search/Validation gating, and Fresh-Seed Holdout verification
+- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator) (`0.4.0`) — trust-region mutation budgets, immutable harness snapshots, L0 preflight, L1 **Canary** fast-fail screening, Search/Validation gating, v2 append-only ledger & Fresh-Seed Holdout verification
 
 Requires **Node.js >= 22** (built-in `node:sqlite`, zero native C++ build steps) and **Git**. Works on **Linux, macOS, and Windows**.
 
@@ -93,7 +93,7 @@ Every report separates **admission status** (`admitted`, `rejected`, `inconclusi
   - **Estimated/soft guards**: `--max-total-model-calls` and `--max-cost-usd` are checked before each record task, before/after each candidate (stepping `maxCandidates` one at a time), and before Holdout. Missing token usage or unmetered external proposer calls fail closed to `costKnown: false` (`estimatedCostUsd: null`), never `$0`.
 - **Known limits**:
   - `dsh-replay record` does **not** accept `--max-steps`; `--max-steps` is enforced on all `compare` / `run` branches.
-  - Passing `--provider` / `--model` / `--reasoning-effort` forwards overrides to `dsh-replay record` when supported (`replay` > `0.2.1`) and falls back gracefully on `replay@0.2.1` while reporting both `models.record` and `models.evaluate` in the report.
+  - Passing `--provider` / `--model` / `--reasoning-effort` forwards overrides natively to `dsh-replay record` (`replay >= 0.4.0`, with graceful fallback on older `0.2.1` installs) while reporting both `models.record` and `models.evaluate` in the report.
   - Separating `evaluators/` from `.demo/agent-workspace/` reduces accidental leakage, and `freezeEvalSpecs` catches tampering, but full OS-level isolation (preventing a shell agent from reading arbitrary host paths) requires running inside a container/VM.
   - Git does not guarantee restoring POSIX `0o444` read-only file bits across checkouts (which is why DB integrity is verified by canonical content hash after every task).
   - Real LLM runs may show `maintained`, `regressed`, or `inconclusive` outcomes — the harness and grader are reproducible, not guaranteed to evolve.

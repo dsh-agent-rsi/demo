@@ -8,10 +8,10 @@
 
 通过 JSON v1 协议将四个核心工具完整串接起来：
 
-- [`@dsh-agent-rsi/replay`](https://github.com/dsh-agent-rsi/replay)（`0.2.1`）：项目级 Git 检查点与受控 A/B 分叉重放
-- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval)（`0.3.0`）：隔离的只读 SQL 结果评分、`readonly-workspace` 写入门禁与统计聚合
+- [`@dsh-agent-rsi/replay`](https://github.com/dsh-agent-rsi/replay)（`0.4.0`）：项目级 Git 检查点、分级诊断轨迹与受控 A/B 分叉重放
+- [`@dsh-agent-rsi/eval`](https://github.com/dsh-agent-rsi/eval)（`0.4.0`）：隔离的只读 SQL 结果评分、`readonly-workspace` 写入门禁、成本核算与统计聚合
 - [`@dsh-agent-rsi/reader`](https://github.com/dsh-agent-rsi/reader)（`0.3.0`）：XSS 隔离的单文件 HTML 与 Markdown 报告
-- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator)（`0.3.2`）：变更信赖域、不可变 Harness 快照、L0 预检、L1 **Canary** 快速失败筛选、Search/Validation 门禁与 Fresh-Seed Holdout 独立验证
+- [`@dsh-agent-rsi/orchestrator`](https://github.com/dsh-agent-rsi/orchestrator)（`0.4.0`）：变更信赖域、不可变 Harness 快照、L0 预检、L1 **Canary** 快速失败筛选、Search/Validation 门禁、v2 追加式账本与 Fresh-Seed Holdout 独立验证
 
 环境要求：**Node.js >= 22**（内置 `node:sqlite`，零原生编译依赖）和 **Git**，支持 **Linux / macOS / Windows**。
 
@@ -93,7 +93,7 @@ npm run reset
   - **估算/软预算护栏**：`--max-total-model-calls` 与 `--max-cost-usd` 在每次录制任务前、每个候选前后（按 `maxCandidates=1` 步进执行）及 Holdout 前检查；缺失 Token 用量或外部优化器未上报用量时严格标记 `costKnown: false`（`estimatedCostUsd: null`），绝不伪造 `$0`。
 - **诚实边界说明**：
   - `dsh-replay record` 当前不支持 `--max-steps`，步数限制仅作用于 `compare` / `run` 分支。
-  - 传入 `--provider` / `--model` / `--reasoning-effort` 时会转发给 `dsh-replay record`（兼容旧版 `replay@0.2.1` 自动回退），报告中会同时展示 `models.record` 与 `models.evaluate` 是否一致。
+  - 传入 `--provider` / `--model` / `--reasoning-effort` 时在 `replay >= 0.4.0` 上原生转发给 `dsh-replay record`（兼容旧版 `0.2.1` 自动回退），报告中会同时展示 `models.record` 与 `models.evaluate` 是否一致。
   - 物理分目录与 `freezeEvalSpecs` 能降低误读与防篡改，但操作系统级强隔离仍需容器或虚拟机。
   - Git 不保证跨检出保留 `0o444` 只读位，因此依赖每次任务后的内容哈希复验。
   - 真实模型实验完全可能出现 `maintained`、`regressed` 或 `inconclusive`。
