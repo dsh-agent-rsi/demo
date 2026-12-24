@@ -6,14 +6,15 @@ on:
       runner:
         description: GitHub-hosted macOS runner label
         type: choice
-        default: macos-latest
+        default: macos-15-intel
         options:
+          - macos-15-intel
           - macos-latest
           - macos-15
-          - macos-15-intel
   schedule:
-    # Run nightly at off-peak UTC so hosted macOS ARM64 capacity constraints
-    # do not block push/PR CI in ci.yml.
+    # Run nightly on macos-15-intel to avoid GitHub-hosted macOS ARM64
+    # capacity-constraint queue timeouts (macos-latest/macos-15 remain
+    # selectable via workflow_dispatch).
     - cron: '17 7 * * *'
 
 concurrency:
@@ -22,8 +23,8 @@ concurrency:
 
 jobs:
   test:
-    name: Test (${{ inputs.runner || 'macos-latest' }})
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    name: Test (${{ inputs.runner || 'macos-15-intel' }})
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
 
