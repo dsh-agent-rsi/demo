@@ -466,7 +466,9 @@ test('external proposer strips DSH_TBENCH_* and DSH_DEMO_HOME env vars and uses 
 
   const tmp = mkdtempSync(join(tmpdir(), 'dsh-tb-ext-env-'))
   try {
-    const dumpScript = join(tmp, 'dump-env.mjs')
+    const scriptDir = join(tmp, 'dir with space')
+    mkdirSync(scriptDir, { recursive: true })
+    const dumpScript = join(scriptDir, 'dump-env.mjs')
     writeFileSync(dumpScript, `
       const leaked = Object.keys(process.env).filter(k => k.startsWith('DSH_TBENCH_') || k === 'DSH_DEMO_HOME' || k === 'DSH_REPLAY_BIN')
       if (leaked.length > 0) {
@@ -497,7 +499,7 @@ test('external proposer strips DSH_TBENCH_* and DSH_DEMO_HOME env vars and uses 
           DSH_TBENCH_TASKS_DIR: join(tmp, 'secret-vault-root', 'vault'),
           DSH_TBENCH_HARBOR_BIN: '/fake/harbor',
           DSH_REPLAY_BIN: '/fake/replay',
-          DSH_DEMO_PROPOSER_CMD: `${process.execPath} ${dumpScript}`
+          DSH_DEMO_PROPOSER_CMD: `"${process.execPath}" "${dumpScript}"`
         }
       }
     )

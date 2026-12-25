@@ -35,10 +35,12 @@ jobs:
       - name: Check environment doctor
         run: npm run doctor
 
-      - name: Preview quick and minimal dry-run plans
+      - name: Preview dry-run plans (MiniShop & Terminal-Bench)
         run: |
           npm run quick -- --dry-run
           npm run minimal -- --dry-run --model deepseek-flash
+          npm run tbench:smoke -- --dry-run --model deepseek-flash
+          npm run tbench:autonomous -- --dry-run --model deepseek-flash
 
       - name: Run offline demo
         run: npm run offline
@@ -48,3 +50,21 @@ jobs:
 
       - name: Reset demo workspace
         run: npm run reset
+
+  python-adapter:
+    name: Python Adapter (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v10
+
+      - name: Run Python adapter unit tests
+        run: uv run --python 3.12 --with "harbor>=0.31.0" python -m unittest -v tests/test_dsh_rsi_agent.py
+
+      - name: Run Ruff lint on Python adapter and tests
+        run: uvx ruff check integrations/harbor/ tests/test_dsh_rsi_agent.py
