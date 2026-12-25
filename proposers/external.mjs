@@ -72,14 +72,28 @@ export function buildOptimizerPrompt(payload) {
 
   const parentSystem = payload?.parent?.variant?.system ?? ''
   const maxSystemChars = payload?.config?.maxSystemChars ?? 4500
+  const isTbench = payload?.config?.dataset === 'terminal-bench'
+  const publicSearchTasksDir = typeof payload?.config?.publicSearchTasksDir === 'string' && payload.config.publicSearchTasksDir.trim()
+    ? payload.config.publicSearchTasksDir.trim()
+    : null
+
+  const roleLine = isTbench
+    ? 'You are an autonomous Harness RSI optimizer improving a terminal software/systems engineering agent system prompt for Terminal-Bench Fresh-Episode tasks.'
+    : 'You are an autonomous Harness RSI optimizer improving a SQL analyst system prompt.'
+  const boundaryLine = isTbench
+    ? 'Do NOT inspect Host Vault benchmarks, solution/solve.sh, tests/, verifiers, Validation tasks, or Holdout tasks. Use only the Search-split summary below' +
+      (publicSearchTasksDir ? ` and the read-only Search instruction.md files under ${publicSearchTasksDir}` : '') +
+      ' (plus your own notes in your current working directory if persistent).'
+    : 'Do NOT inspect dataset files, holdout datasets, or answer keys. Use only the Search-split summary below (and your own notes in your current working directory if persistent).'
 
   return [
-    'You are an autonomous Harness RSI optimizer improving a SQL analyst system prompt.',
-    'Do NOT inspect dataset files, holdout datasets, or answer keys. Use only the Search-split summary below (and your own notes in your current working directory if persistent).',
+    roleLine,
+    boundaryLine,
     '',
     `Round: ${payload?.round ?? 1}`,
     `Max proposals to emit: ${maxProposals}`,
     `Allowed variant fields: ["system"] ONLY (max ${maxSystemChars} chars).`,
+    ...(publicSearchTasksDir ? [`Authorized Search-only task instructions dir: ${publicSearchTasksDir}`] : []),
     '',
     'Current parent system prompt:',
     '```markdown',
@@ -302,13 +316,20 @@ export function runExternalOptimizer(payload, {
   const sanitizedEnv = { ...process.env }
   delete sanitizedEnv.MINISHOP_DB
   delete sanitizedEnv.MINISHOP_DB_SHA256
+  delete sanitizedEnv.DSH_DEMO_HOME
   delete sanitizedEnv.DSH_DEMO_SESSIONS_FILE
   delete sanitizedEnv.DSH_DEMO_ANALYSIS_FILE
   delete sanitizedEnv.DSH_DEMO_PROPOSER_USAGE_FILE
   delete sanitizedEnv.DSH_DEMO_RESEARCH_WORKSPACE
+  delete sanitizedEnv.DSH_REPLAY_BIN
+  delete sanitizedEnv.DSH_EVAL_BIN
+  delete sanitizedEnv.DSH_READER_BIN
   delete sanitizedEnv.NPM_TOKEN
   delete sanitizedEnv.GITHUB_TOKEN
   delete sanitizedEnv.GH_TOKEN
+  for (const key of Object.keys(sanitizedEnv)) {
+    if (/^DSH_TBENCH_/i.test(key)) delete sanitizedEnv[key]
+  }
 
   const ws = prepareProposerWorkspace({ mode: effectiveMode, workspaceDir: effectiveDir })
   sanitizedEnv.DSH_RSI_WORKSPACE = ws.dir

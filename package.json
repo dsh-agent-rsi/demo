@@ -17,6 +17,7 @@
     "datasets/",
     "evaluators/",
     "harness/",
+    "integrations/",
     "proposers/",
     "scripts/"
   ],
@@ -33,6 +34,10 @@
     "quick": "node --disable-warning=ExperimentalWarning scripts/run.mjs quick",
     "minimal": "node --disable-warning=ExperimentalWarning scripts/run.mjs minimal",
     "autonomous": "node --disable-warning=ExperimentalWarning scripts/run.mjs autonomous",
+    "tbench:fetch": "node --disable-warning=ExperimentalWarning scripts/tbench-fetch.mjs",
+    "tbench:doctor": "node --disable-warning=ExperimentalWarning scripts/doctor.mjs --dataset terminal-bench",
+    "tbench:smoke": "node --disable-warning=ExperimentalWarning scripts/run.mjs tbench-smoke",
+    "tbench:autonomous": "node --disable-warning=ExperimentalWarning scripts/run.mjs tbench-autonomous",
     "report": "node --disable-warning=ExperimentalWarning scripts/run.mjs report",
     "export": "node --disable-warning=ExperimentalWarning scripts/run.mjs export",
     "reset": "node --disable-warning=ExperimentalWarning scripts/reset.mjs",

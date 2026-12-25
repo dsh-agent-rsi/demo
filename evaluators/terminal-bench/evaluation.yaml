@@ -1,0 +1,15 @@
+version: 1
+task: terminal-bench-v4.1
+description: Isolated deterministic evaluator for Terminal-Bench v4.1.0 Harbor Fresh-Episode trials.
+score_from: tbench-reward
+
+evaluators:
+  - id: tbench-reward
+    type: external
+    scope: single
+    command: ["node", "--disable-warning=ExperimentalWarning", "tbench-reward.mjs"]
+    min_score: 1
+    required: true
+    config:
+      pass_threshold: 1
+    description: Validates Harbor separate-verifier reward.json (priority over reward.txt), multi-metric outputs, CTRF checks, and fail-closed exception classification.

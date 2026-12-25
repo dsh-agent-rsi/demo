@@ -57,21 +57,32 @@ export function renderSummaryMarkdown(summary, { baseDir = null } = {}) {
   const outcome = summary.outcome ?? { search: 'inconclusive', validation: null, holdout: null, overall: 'inconclusive' }
   const valPassed = Array.isArray(outcome.validationPassedCandidates) ? outcome.validationPassedCandidates : []
   const hasPairedDeltas = (summary.candidates ?? []).some(c => c.pairedDelta || c.pairedBaselineMetrics)
+  const isTbench = summary.dataset === 'terminal-bench'
+  const datasetLine = isTbench
+    ? `- **Dataset**: Terminal-Bench \`${summary.datasetTag ?? summary.datasetVersion ?? 'v4.1.0'}\` (commit \`${String(summary.datasetCommit ?? 'unknown').slice(0, 12)}\`, preset \`${summary.preset ?? 'smoke'}\`, ${summary.splits.search} search / ${summary.splits.validation} validation / ${summary.splits.holdout} holdout)`
+    : `- **Dataset**: MiniShop SQLite (seed \`${summary.seed}\`, ${summary.splits.search} search / ${summary.splits.validation} validation / ${summary.splits.holdout} holdout)`
+  const integrityLine = isTbench
+    ? `- **Execution semantics**: \`${summary.executionMode ?? 'fresh_episode'}\` (${summary.environmentBackend ?? 'harbor-docker'}; isolated container per arm, not checkpoint fork)`
+    : `- **DB integrity**: ${summary.dbIntegrity?.verified ? `verified (\`${summary.dbIntegrity.initialSha256.slice(0, 12)}\`)` : 'NOT VERIFIED'}`
+
   const lines = [
     `# DSH Agent RSI Demo — ${summary.mode.toUpperCase()}${summary.quick ? ' (QUICK)' : ''} Report`,
     '',
     ...(summary.runId ? [`- **Run ID**: \`${summary.runId}\``] : []),
     `- **Generated at**: ${summary.finishedAt}`,
-    `- **Mode**: \`${summary.mode}\`${summary.simulated ? ' (simulated offline model against real SQLite DB)' : ' (live DSH execution)'}`,
+    `- **Mode**: \`${summary.mode}\`${summary.simulated ? ' (simulated offline model against real SQLite DB)' : (isTbench ? ' (live Harbor Docker Fresh-Episode execution)' : ' (live DSH execution)')}`,
     `- **Optimization level**: ${summary.optimizationLevel ?? 'L1 (preset selection)'}`,
-    `- **Dataset**: MiniShop SQLite (seed \`${summary.seed}\`, ${summary.splits.search} search / ${summary.splits.validation} validation / ${summary.splits.holdout} holdout)`,
-    `- **DB integrity**: ${summary.dbIntegrity?.verified ? `verified (\`${summary.dbIntegrity.initialSha256.slice(0, 12)}\`)` : 'NOT VERIFIED'}`,
+    datasetLine,
+    integrityLine,
     `- **Stop reason**: \`${summary.stopReason}\``,
     `- **Validation passed**: ${valPassed.length > 0 ? valPassed.map(id => `\`${id}\``).join(', ') : 'none'}`,
     `- **Final selected**: \`${summary.bestCandidateId ?? 'none'}\`${outcome.selectionReason ? ` (\`${outcome.selectionReason}\`)` : ''}`,
     `- **Verdict**: \`${outcome.overall}\` (search: \`${outcome.search}\`, validation: \`${outcome.validation ?? '—'}\`, holdout: \`${outcome.holdout ?? 'skipped'}\`)`,
     `- **Outcome**: ${summary.headline}`
   ]
+  if (summary.contaminationDisclosure) {
+    lines.push(`- **Benchmark disclosure**: ${summary.contaminationDisclosure}`)
+  }
   if (summary.models) {
     const m = summary.models
     const alignStr = m.aligned === true ? 'aligned' : m.aligned === false ? 'MISMATCH' : 'unknown'
@@ -112,13 +123,14 @@ export function renderSummaryMarkdown(summary, { baseDir = null } = {}) {
     lines.push(`| ${row.join(' | ')} |`)
   }
 
-  lines.push('', '## Holdout Verification (Fresh Seed)', '')
+  const holdoutLabel = summary.dataset === 'terminal-bench' ? 'Fresh Episode' : 'Fresh Seed'
+  lines.push('', `## Holdout Verification (${holdoutLabel})`, '')
   if (summary.holdout) {
     const h = summary.holdout
     lines.push(
       `- **Status**: \`${h.status}\``,
       `- **Outcome verdict**: \`${outcome.holdout ?? 'inconclusive'}\``,
-      `- **Baseline (Fresh Seed)**: ${fmtRate(h.baselineMetrics, summary.splits.holdout)}`,
+      `- **Baseline (${holdoutLabel})**: ${fmtRate(h.baselineMetrics, summary.splits.holdout)}`,
       `- **Candidate (\`${h.candidateId}\`)**: ${fmtRate(h.candidateMetrics, summary.splits.holdout)}`,
       `- **Reason**: ${h.reason ?? '—'}`
     )
@@ -215,10 +227,12 @@ export function renderSummaryHtml(summary, { baseDir = null } = {}) {
         ? 'seed'
         : 'warn'
 
+  const isTbench = summary.dataset === 'terminal-bench'
+  const holdoutLabel = isTbench ? 'Fresh Episode' : 'Fresh Seed'
   const holdoutHtml = summary.holdout
     ? `<div class="grid">
         <div class="card"><div class="label">Holdout Verdict</div><div class="value"><span class="badge ${verdictBadgeClass}">${escapeHtml(outcome.holdout ?? 'inconclusive')}</span></div></div>
-        <div class="card"><div class="label">Baseline (Fresh Seed)</div><div class="value">${escapeHtml(fmtRate(summary.holdout.baselineMetrics, summary.splits.holdout))}</div></div>
+        <div class="card"><div class="label">Baseline (${holdoutLabel})</div><div class="value">${escapeHtml(fmtRate(summary.holdout.baselineMetrics, summary.splits.holdout))}</div></div>
         <div class="card"><div class="label">Candidate (${escapeHtml(summary.holdout.candidateId)})</div><div class="value">${escapeHtml(fmtRate(summary.holdout.candidateMetrics, summary.splits.holdout))}</div></div>
       </div>
       <p class="muted">${escapeHtml(summary.holdout.reason ?? '')}</p>`
@@ -261,9 +275,14 @@ export function renderSummaryHtml(summary, { baseDir = null } = {}) {
     })
     .join('')
 
-  const dbBadge = summary.dbIntegrity?.verified
-    ? `DB hash verified (${escapeHtml(summary.dbIntegrity.initialSha256.slice(0, 12))})`
-    : 'DB hash NOT verified'
+  const dbBadge = isTbench
+    ? `Execution: <code>${escapeHtml(summary.executionMode ?? 'fresh_episode')}</code> (${escapeHtml(summary.environmentBackend ?? 'harbor-docker')}) · Dataset: <code>${escapeHtml(summary.datasetTag ?? 'v4.1.0')}</code>`
+    : (summary.dbIntegrity?.verified
+        ? `DB hash verified (${escapeHtml(summary.dbIntegrity.initialSha256.slice(0, 12))})`
+        : 'DB hash NOT verified')
+  const disclosureHtml = summary.contaminationDisclosure
+    ? `<p class="muted"><strong>Disclosure:</strong> ${escapeHtml(summary.contaminationDisclosure)}</p>`
+    : ''
 
   return `<!doctype html>
 <html lang="en">
@@ -304,13 +323,14 @@ export function renderSummaryHtml(summary, { baseDir = null } = {}) {
     <span class="badge ${verdictBadgeClass}">${escapeHtml(outcome.overall)}</span>
     <strong> ${escapeHtml(summary.headline)}</strong>
     <div class="muted">
-      ${summary.runId ? `Run ID: <code>${escapeHtml(summary.runId)}</code> · ` : ''}Generated: ${escapeHtml(summary.finishedAt)} · Seed: <code>${escapeHtml(summary.seed)}</code> ·
+      ${summary.runId ? `Run ID: <code>${escapeHtml(summary.runId)}</code> · ` : ''}Generated: ${escapeHtml(summary.finishedAt)} · ${isTbench ? '' : `Seed: <code>${escapeHtml(summary.seed)}</code> · `}
       Level: <code>${escapeHtml(summary.optimizationLevel ?? 'L1 (preset selection)')}</code> ·
-      Mode: <code>${escapeHtml(summary.mode)}</code>${summary.simulated ? ' (simulated offline model against real SQLite)' : ' (live DSH execution)'} ·
+      Mode: <code>${escapeHtml(summary.mode)}</code>${summary.simulated ? ' (simulated offline model against real SQLite)' : (isTbench ? ' (live Harbor Docker Fresh-Episode execution)' : ' (live DSH execution)')} ·
       Validation passed: <code>${escapeHtml(valPassed.length > 0 ? valPassed.join(', ') : 'none')}</code> ·
       Selected: <code>${escapeHtml(summary.bestCandidateId ?? 'none')}</code>${outcome.selectionReason ? ` (<code>${escapeHtml(outcome.selectionReason)}</code>)` : ''} ·
       ${dbBadge}${modelsHtml}
     </div>
+    ${disclosureHtml}
   </div>
 
   <h2>Candidates</h2>
@@ -319,7 +339,7 @@ export function renderSummaryHtml(summary, { baseDir = null } = {}) {
     <tbody>${rows}</tbody>
   </table>
 
-  <h2>Holdout Verification (Fresh Seed)</h2>
+  <h2>Holdout Verification (${holdoutLabel})</h2>
   ${holdoutHtml}
 
   ${budgetHtml}

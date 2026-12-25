@@ -1,0 +1,66 @@
+# Template defaults for Terminal-Bench v4.1.0 autonomous L2/L3 RSI mode.
+# Execution semantics: Fresh Episode inside isolated Harbor Docker containers (NOT checkpoint fork).
+version: 1
+campaign: tbench-4.1-autonomous
+project: tbench-4.1-autonomous
+repeats: 1
+selectionPolicy: pareto
+baselineMode: seed
+
+proposer:
+  command: ["node", "proposers/external.mjs"]
+  maxProposalsPerRound: 1
+  timeoutMs: 180000
+  config:
+    dataset: terminal-bench
+    workspaceMode: ephemeral
+
+mutation:
+  allowFields:
+    - system
+  maxChangedLines: 60
+  maxChangedChars: 3500
+  maxSystemChars: 4500
+  freezeEvalSpecs: true
+
+preflight:
+  failFast: true
+  checks:
+    - name: system-prompt-guard
+      command: ["node", "../scripts/lib/preflight-check.mjs"]
+      format: json
+      timeoutMs: 15000
+
+admission:
+  mode: improve_or_maintain
+  requireAggregatePass: false
+  requireCompletePairs: true
+  maxEvalErrors: 0
+  maxInconclusiveRate: 0
+  maxRegressions: 0
+  allowZeroPass: false
+
+aggregateConfig:
+  version: 1
+  baseline: baseline
+  task_pass_rule: all
+  mcnemar:
+    alpha: 0.05
+    required: false
+  regression_gate:
+    max_count: 0
+    require_complete_pairs: true
+    required: true
+
+reports:
+  enabled: true
+  formats:
+    - html
+    - md
+
+maxSteps: 30
+budget:
+  maxRounds: 2
+  maxCandidates: 2
+  maxReplayCalls: 20
+  maxConsecutiveErrors: 2

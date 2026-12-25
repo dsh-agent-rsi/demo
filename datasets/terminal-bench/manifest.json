@@ -1,0 +1,96 @@
+{
+  "dataset": "terminal-bench",
+  "version": "4.1.0",
+  "tag": "v4.1.0",
+  "commit": "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440",
+  "repo": "https://github.com/harbor-framework/terminal-bench.git",
+  "license": "Apache-2.0",
+  "executionMode": "fresh_episode",
+  "environmentBackend": "harbor-docker",
+  "minHarborVersion": "0.31.0",
+  "defaultDshVersion": "0.3.0-rc.4",
+  "contaminationDisclosure": "Terminal-Bench v4.1.0 is a public benchmark. Even with strict local Vault/Verifier/Holdout isolation, prior exposure of public tasks during foundation model pretraining cannot be ruled out and must be disclosed alongside results.",
+  "presets": {
+    "smoke": {
+      "description": "P0 feasibility split (2 Search / 1 Validation / 1 Holdout): four verified 2-CPU, 4-GB, single-service separate-verifier tasks. Intended for end-to-end validation only; statistical power on 1 Holdout task is insufficient for formal significance claims.",
+      "defaultAgentTimeoutSec": 900,
+      "defaultMaxSteps": 30,
+      "tasks": [
+        {
+          "id": "bun-sourcemap-leak",
+          "split": "search",
+          "taskVersion": "2.2.0",
+          "category": "Software",
+          "subcategory": "Systems",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 600,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "session-window-debug",
+          "split": "search",
+          "taskVersion": "2.3.0",
+          "category": "Software",
+          "subcategory": "Systems",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 300,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "risk-scorer-replay",
+          "split": "validation",
+          "taskVersion": "2.2.1",
+          "category": "ML",
+          "subcategory": "Evaluation",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 300,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "mvcc-lsm-compaction",
+          "split": "holdout",
+          "taskVersion": "2.2.1",
+          "category": "Software",
+          "subcategory": "Databases",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 900,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        }
+      ]
+    }
+  },
+  "excludedFromP0SmokeNotes": [
+    {
+      "id": "payments-pipeline-fix",
+      "reason": "Multi-service Kafka dependency with verifier.collect and 8-CPU / 16-GB verifier container; supported via Harbor in P1+ rather than P0 smoke."
+    },
+    {
+      "id": "nextjs-performance",
+      "reason": "Multi-service docker-compose stack (warehouse-api) with Playwright verifier; defer to P1+."
+    },
+    {
+      "id": "legacy-utility-triage",
+      "reason": "Multi-service artifact collection from legacy-app container; defer to P1+."
+    },
+    {
+      "id": "distributed-dedup",
+      "reason": "Heavy resource profile (8 CPU, 16 GB RAM, 65 min verifier timeout); defer to P1+."
+    },
+    {
+      "id": "data-anonymization",
+      "reason": "Heavy verifier timeout budget (120 min, 8 GB RAM); defer to P1+."
+    }
+  ]
+}

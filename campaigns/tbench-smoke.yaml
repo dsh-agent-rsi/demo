@@ -1,0 +1,65 @@
+# Template defaults for Terminal-Bench v4.1.0 P0 smoke mode (2 Search / 1 Validation / 1 Holdout).
+# Execution semantics: Fresh Episode inside isolated Harbor Docker containers (NOT checkpoint fork).
+version: 1
+campaign: tbench-4.1-smoke
+project: tbench-4.1-smoke
+repeats: 1
+selectionPolicy: pareto
+baselineMode: seed
+
+proposer:
+  command: ["node", "proposers/deterministic.mjs"]
+  maxProposalsPerRound: 1
+  timeoutMs: 60000
+  config:
+    dataset: terminal-bench
+
+mutation:
+  allowFields:
+    - system
+  maxChangedLines: 50
+  maxChangedChars: 3000
+  maxSystemChars: 4500
+  freezeEvalSpecs: true
+
+preflight:
+  failFast: true
+  checks:
+    - name: system-prompt-guard
+      command: ["node", "../scripts/lib/preflight-check.mjs"]
+      format: json
+      timeoutMs: 15000
+
+admission:
+  mode: improve_or_maintain
+  requireAggregatePass: false
+  requireCompletePairs: true
+  maxEvalErrors: 0
+  maxInconclusiveRate: 0
+  maxRegressions: 0
+  allowZeroPass: false
+
+aggregateConfig:
+  version: 1
+  baseline: baseline
+  task_pass_rule: all
+  mcnemar:
+    alpha: 0.05
+    required: false
+  regression_gate:
+    max_count: 0
+    require_complete_pairs: true
+    required: true
+
+reports:
+  enabled: true
+  formats:
+    - html
+    - md
+
+maxSteps: 30
+budget:
+  maxRounds: 1
+  maxCandidates: 1
+  maxReplayCalls: 10
+  maxConsecutiveErrors: 2

@@ -13,6 +13,7 @@ export const KNOWN_RUNTIME_ITEMS = Object.freeze([
   'db',
   'agent-workspace',
   'research-workspace',
+  'vault',
   'runs',
   'latest.json',
   'mock-branches',
@@ -80,6 +81,11 @@ export function resolveResearchWorkspaceDir() {
   return resolve(resolveRuntimeRoot(), 'research-workspace')
 }
 
+export function resolveTbenchVaultDir(rootDir = null) {
+  const base = rootDir ? resolve(rootDir) : resolveRuntimeRoot()
+  return resolve(base, 'vault', 'benchmarks', 'terminal-bench-4.1')
+}
+
 export const RUNTIME_ROOT = resolveRuntimeRoot()
 export const DB_DIR = resolve(RUNTIME_ROOT, 'db')
 export const DB_PATH = resolve(DB_DIR, 'minishop.sqlite')
@@ -91,15 +97,23 @@ export const LATEST_PATH = resolve(RUNTIME_ROOT, 'latest.json')
 export const DATASETS_DIR = resolve(DEMO_ROOT, 'datasets', 'minishop')
 export const TASKS_PATH = resolve(DATASETS_DIR, 'tasks.json')
 export const SCHEMA_PATH = resolve(DATASETS_DIR, 'schema.sql')
+export const TBENCH_DATASETS_DIR = resolve(DEMO_ROOT, 'datasets', 'terminal-bench')
+export const TBENCH_MANIFEST_PATH = resolve(TBENCH_DATASETS_DIR, 'manifest.json')
 export const EVALUATORS_DIR = resolve(DEMO_ROOT, 'evaluators')
 export const EVAL_SPEC_PATH = resolve(EVALUATORS_DIR, 'evaluation.yaml')
 export const ANSWERS_PATH = resolve(EVALUATORS_DIR, 'answers.json')
+export const TBENCH_EVALUATORS_DIR = resolve(EVALUATORS_DIR, 'terminal-bench')
+export const TBENCH_EVAL_SPEC_PATH = resolve(TBENCH_EVALUATORS_DIR, 'evaluation.yaml')
 export const BASELINE_SYSTEM_PATH = resolve(DEMO_ROOT, 'harness', 'baseline', 'system.md')
+export const TBENCH_BASELINE_SYSTEM_PATH = resolve(DEMO_ROOT, 'harness', 'terminal-bench', 'baseline', 'system.md')
+export const TBENCH_PRESETS_DIR = resolve(DEMO_ROOT, 'harness', 'terminal-bench', 'presets')
 export const READONLY_SQL_SRC = resolve(DEMO_ROOT, 'harness', 'tools', 'readonly-sql.mjs')
 export const PRESETS_DIR = resolve(DEMO_ROOT, 'harness', 'presets')
 export const PROPOSERS_DIR = resolve(DEMO_ROOT, 'proposers')
 export const CAMPAIGNS_DIR = resolve(DEMO_ROOT, 'campaigns')
+export const HARBOR_INTEGRATION_DIR = resolve(DEMO_ROOT, 'integrations', 'harbor')
 export const MOCK_REPLAY_BIN = resolve(LIB_DIR, 'mock-replay.mjs')
+export const HARBOR_REPLAY_BIN = resolve(LIB_DIR, 'harbor-replay.mjs')
 export const PREFLIGHT_CHECK_BIN = resolve(LIB_DIR, 'preflight-check.mjs')
 
 export function isDirectRun(metaUrl) {
@@ -134,13 +148,21 @@ export function resolveCoreBins() {
 }
 
 const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-export const DEMO_MODES = Object.freeze(['offline', 'quick', 'minimal', 'autonomous'])
+export const DEMO_MODES = Object.freeze(['offline', 'quick', 'minimal', 'autonomous', 'tbench-smoke', 'tbench-autonomous'])
+export const DEMO_DATASETS = Object.freeze(['minishop', 'terminal-bench'])
 
 export function validateMode(mode) {
   if (typeof mode !== 'string' || !DEMO_MODES.includes(mode)) {
     throw new Error(`Invalid --mode "${String(mode)}": expected one of ${DEMO_MODES.join(', ')}`)
   }
   return mode
+}
+
+export function validateDataset(dataset) {
+  if (typeof dataset !== 'string' || !DEMO_DATASETS.includes(dataset)) {
+    throw new Error(`Invalid --dataset "${String(dataset)}": expected one of ${DEMO_DATASETS.join(', ')}`)
+  }
+  return dataset
 }
 
 export function validateRunId(runId) {
@@ -158,11 +180,12 @@ export function generateRunId(now = new Date()) {
 
 export function runDirFor(mode, runId = null) {
   const validMode = validateMode(mode)
-  return runId ? resolve(RUNS_DIR, validMode, validateRunId(runId)) : resolve(RUNS_DIR, validMode)
+  const runsRoot = resolve(resolveRuntimeRoot(), 'runs')
+  return runId ? resolve(runsRoot, validMode, validateRunId(runId)) : resolve(runsRoot, validMode)
 }
 
 export function modeLatestRunPath(mode) {
-  return resolve(RUNS_DIR, validateMode(mode), 'latest-run.json')
+  return resolve(resolveRuntimeRoot(), 'runs', validateMode(mode), 'latest-run.json')
 }
 
 export function resolveLatestRunDir(mode) {

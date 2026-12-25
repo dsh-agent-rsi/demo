@@ -23,6 +23,7 @@ import { buildExperimentOutcome } from './lib/outcome.mjs'
 import {
   CAMPAIGNS_DIR,
   DEMO_ROOT,
+  HARBOR_REPLAY_BIN,
   LATEST_PATH,
   MOCK_REPLAY_BIN,
   generateRunId,
@@ -31,43 +32,69 @@ import {
   resolveCoreBins,
   resolveLatestRunDir,
   resolveRuntimeRoot,
+  resolveTbenchVaultDir,
   runDirFor,
+  validateDataset,
   validateMode,
   validateRunId
 } from './lib/paths.mjs'
+import { EXECUTION_MODE } from './lib/harbor-replay.mjs'
 import { buildDryRunPlan, estimateCostUsd, resolveModelRates } from './lib/pricing.mjs'
 import { writeDemoReports } from './lib/progress.mjs'
+import {
+  buildTbenchCampaignConfig,
+  buildTbenchDryRunPlan,
+  buildTbenchHoldoutConfig,
+  formatTbenchDryRunText,
+  loadTbenchTemplate,
+  projectSearchInstructions
+} from './lib/tbench-runner.mjs'
 import { chmodTreeWritable, computeDbFileCanonicalHash, ensureDemoRootMarker, prepareEnvironment } from './lib/workspace.mjs'
+import { fetchTbenchDataset, getTbenchPreset, inspectTbenchTasksDir } from './tbench-fetch.mjs'
 
 const PKG_VERSION = JSON.parse(readFileSync(join(DEMO_ROOT, 'package.json'), 'utf8')).version
 
 const HELP = `dsh-demo (dsh-rsi-demo) ${PKG_VERSION}
-Interactive Agent Harness RSI demo on MiniShop SQLite.
+Interactive Agent Harness RSI demo on MiniShop SQLite and Terminal-Bench v4.1.0.
 
 Usage:
   dsh-demo <command> [options]
 
 Commands:
-  offline      Zero-cost toolchain verification (simulated model over real SQLite DB)
-  quick        Minimal 12-execution live RSI experiment (preview by default; pass --live to run)
-  minimal      Full MiniShop live RSI experiment using built-in L1 proposer (preview by default; pass --live)
-  autonomous   Autonomous L2 live RSI experiment using external CLI proposer (preview by default; pass --live)
-  report       Show paths and summary of the most recent experiment run
-  export       Copy a run archive and portable relative-link reports to a persistent directory
-  doctor       Layered readiness check (runtime, provider, auth, proposer, ready)
-  reset        Safely remove known demo artifacts (requires .dsh-demo-root marker)
+  offline           Zero-cost MiniShop toolchain verification (simulated model over real SQLite DB)
+  quick             Minimal 12-execution live MiniShop RSI experiment (preview by default; pass --live)
+  minimal           Full MiniShop live RSI experiment using built-in L1 proposer (preview by default; pass --live)
+  autonomous        Autonomous L2 live MiniShop RSI experiment using external CLI proposer (preview by default; pass --live)
+  tbench-fetch      Download pinned Terminal-Bench v4.1.0 tasks via sparse-checkout into Host Vault
+  tbench-smoke      Terminal-Bench v4.1.0 P0 smoke experiment (Fresh Episode via Harbor Docker; preview by default; pass --live)
+  tbench-autonomous Terminal-Bench v4.1.0 autonomous L2 experiment (Fresh Episode via Harbor Docker; preview by default; pass --live)
+  report            Show paths and summary of the most recent experiment run
+  export            Copy a run archive and portable relative-link reports to a persistent directory
+  doctor            Layered readiness check (pass --dataset terminal-bench [--verify-oracle] for TB v4.1.0)
+  reset             Safely remove known demo artifacts (requires .dsh-demo-root marker)
 
 Options:
-  --live                     Explicitly execute paid live commands (quick/minimal/autonomous preview by default)
+  --live                     Explicitly execute paid live commands (preview by default)
   --quick                    Use the 12-execution Quick split (supported on offline/minimal/autonomous)
+  --dataset <NAME>           Dataset selector: minishop (default) | terminal-bench
+  --preset <NAME>            Terminal-Bench split preset (default: smoke)
+  --tasks-dir <DIR>          Existing local Terminal-Bench tasks checkout (overrides Host Vault)
+  --dsh-version <VER>        Pin @deepseek-ai/dsh version inside Harbor containers (default: manifest pin)
+  --skip-install             Pass skip_install=true to Harbor agent (use pre-baked images)
+  --agent-timeout-sec <SEC>  Override per-task agent timeout in seconds for Terminal-Bench (default: 900)
+  --base-url <URL>           Custom inference endpoint / trusted local proxy URL for Terminal-Bench
+  --api-key-name <ENV>       Custom API key environment variable name passed to Harbor
+  --env <BACKEND>            Harbor environment backend (default: docker)
+  --harbor-bin <PATH>        Explicit Harbor CLI executable path
+  --verify-oracle            Run zero-API-cost Harbor nop + oracle self-check during doctor
   --dry-run                  Preview stage task counts / reset actions without executing
   --keep-db                  Keep generated SQLite DB during reset
   --verify-auth              Run a non-billing dsh CLI probe during doctor
   --provider <NAME>          Model provider override for live runs
   --model <NAME>             Model override for live runs (e.g. deepseek-flash)
   --reasoning-effort <LVL>   Reasoning effort override for live runs
-  --account                  Use saved DSH account (deepseek-flash)
-  --permission-mode <MODE>   DSH permission mode for live recording (default: read-only)
+  --account                  Use saved DSH account (MiniShop only; blocked on Terminal-Bench)
+  --permission-mode <MODE>   DSH permission mode for live MiniShop recording (default: read-only)
   --repeats <N>              Repeats per task (1-20, default: 1)
   --max-steps <N>            Hard max root steps per replay/compare arm
   --max-rounds <N>           Hard max proposer rounds
@@ -81,9 +108,9 @@ Options:
   --workspace-mode <MODE>    Proposer workspace mode: ephemeral (default) | persistent
   --no-early-stop            Disable perfect-score early stop in built-in proposer (for efficiency experiments)
   --run-id <ID>              Explicit run identifier (defaults to timestamp + random hex)
-  --mode <MODE>              Mode filter for export (offline | quick | minimal | autonomous)
+  --mode <MODE>              Mode filter for export
   --out <DIR>                Destination directory for export
-  --force                    Allow export into a non-empty directory
+  --force                    Allow export into non-empty directory / force re-fetch
   --resume                   Resume an existing campaign archive
   --json                     Emit machine-readable JSON output
   --help, -h                 Show this help text`
@@ -94,6 +121,8 @@ function parseArgs(argv) {
   const cmd = (rawCmd === '--help' || rawCmd === '-h') ? 'help' : rawCmd
   const opts = {
     cmd,
+    dataset: (cmd === 'tbench-smoke' || cmd === 'tbench-autonomous' || cmd === 'tbench-fetch') ? 'terminal-bench' : 'minishop',
+    preset: 'smoke',
     json: false,
     account: false,
     resume: false,
@@ -102,11 +131,23 @@ function parseArgs(argv) {
     dryRun: false,
     keepDb: false,
     verifyAuth: false,
+    verifyOracle: false,
+    skipInstall: false,
     stopOnPerfect: true,
     force: false,
     permissionMode: 'read-only'
   }
   const valueFlags = {
+    '--dataset': 'dataset',
+    '--preset': 'preset',
+    '--tasks-dir': 'tasksDir',
+    '--dsh-version': 'dshVersion',
+    '--agent-timeout-sec': 'agentTimeoutSec',
+    '--base-url': 'baseUrl',
+    '--api-key-name': 'apiKeyName',
+    '--env': 'envBackend',
+    '--harbor-bin': 'harborBin',
+    '--task': 'oracleTask',
     '--provider': 'provider',
     '--model': 'model',
     '--reasoning-effort': 'reasoningEffort',
@@ -126,7 +167,7 @@ function parseArgs(argv) {
     '--mode': 'mode',
     '--out': 'out'
   }
-  const intKeys = new Set(['repeats', 'maxSteps', 'maxRounds', 'maxCandidates', 'maxReplayCalls', 'maxTotalModelCalls'])
+  const intKeys = new Set(['repeats', 'maxSteps', 'maxRounds', 'maxCandidates', 'maxReplayCalls', 'maxTotalModelCalls', 'agentTimeoutSec'])
   const floatKeys = new Set(['maxCostUsd', 'inputPricePer1M', 'outputPricePer1M'])
 
   while (args.length) {
@@ -139,6 +180,8 @@ function parseArgs(argv) {
     else if (tok === '--dry-run') opts.dryRun = true
     else if (tok === '--keep-db') opts.keepDb = true
     else if (tok === '--verify-auth') opts.verifyAuth = true
+    else if (tok === '--verify-oracle') opts.verifyOracle = true
+    else if (tok === '--skip-install') opts.skipInstall = true
     else if (tok === '--no-early-stop') opts.stopOnPerfect = false
     else if (tok === '--force') opts.force = true
     else if (tok === '--help' || tok === '-h') opts.cmd = 'help'
@@ -157,6 +200,7 @@ function parseArgs(argv) {
         }
         opts[key] = n
       } else {
+        if (key === 'dataset') validateDataset(raw)
         if (key === 'workspaceMode' && raw !== 'ephemeral' && raw !== 'persistent') {
           throw new Error(`Invalid --workspace-mode "${raw}": expected "ephemeral" or "persistent"`)
         }
@@ -280,7 +324,7 @@ function buildPlanFor(mode, opts) {
   })
 }
 
-function extractFailureCategoriesFromArchive(archiveDir, searchTasks) {
+function extractFailureCategoriesFromArchive(archiveDir, searchTasks, evaluatorId = 'sql-result') {
   const categories = {}
   const candDir = join(archiveDir, 'candidates')
   if (!existsSync(candDir)) return categories
@@ -299,9 +343,9 @@ function extractFailureCategoriesFromArchive(archiveDir, searchTasks) {
     try {
       const data = JSON.parse(readFileSync(hit, 'utf8'))
       const baseArm = data.arms?.find(a => (a.group ?? a.name) === 'baseline')
-      const sqlEv = baseArm?.evaluators?.find(e => e.id === 'sql-result')
-      if (sqlEv?.verdict?.status === 'fail') {
-        const cat = sqlEv.evidence?.failureCategory || 'value_mismatch'
+      const ev = baseArm?.evaluators?.find(e => e.id === evaluatorId)
+      if (ev?.verdict?.status === 'fail' || ev?.verdict?.status === 'error') {
+        const cat = ev.evidence?.failureCategory || (evaluatorId === 'sql-result' ? 'value_mismatch' : 'task_failed')
         categories[cat] = (categories[cat] ?? 0) + 1
       }
     } catch {
@@ -326,7 +370,8 @@ function summarizeRun({
   reportsDir,
   dbIntegrity,
   budgetSummary,
-  models = null
+  models = null,
+  extraMeta = null
 }) {
   const resolveHoldoutPath = p => (typeof p === 'string' && p.trim())
     ? (isAbsolute(p) ? p : resolve(archiveDir, p.replaceAll('\\', '/')))
@@ -359,12 +404,14 @@ function summarizeRun({
   }
   const relativeReportFiles = reportFiles.map(p => relative(reportsDir, p).replaceAll('\\', '/'))
 
+  const isAutonomous = mode === 'autonomous' || mode === 'tbench-autonomous'
   return {
     mode,
     runId,
     quick: Boolean(quick),
     simulated,
-    optimizationLevel: mode === 'autonomous'
+    ...(extraMeta && extraMeta),
+    optimizationLevel: isAutonomous
       ? 'L2 (dynamic prompt generation via external CLI)'
       : 'L1 (preset selection & automated evaluation)',
     seed,
@@ -1027,6 +1074,7 @@ export function runBudgetedOrchestratorLoop({
   repeats = 1,
   maxSteps = 6,
   maxReplayCalls = null,
+  replayTimeoutMs = null,
   toolEnv = {}
 }) {
   const checkBudget = (phase) => {
@@ -1062,7 +1110,8 @@ export function runBudgetedOrchestratorLoop({
         action: 'run',
         config: campaignPath,
         archive: archiveDir,
-        ...(initialResume && { resume: true })
+        ...(initialResume && { resume: true }),
+        ...(replayTimeoutMs !== null && { replayTimeoutMs })
       }),
       env: toolEnv
     })
@@ -1121,7 +1170,8 @@ export function runBudgetedOrchestratorLoop({
         action: 'run',
         config: campaignPath,
         archive: archiveDir,
-        ...(resume && { resume: true })
+        ...(resume && { resume: true }),
+        ...(replayTimeoutMs !== null && { replayTimeoutMs })
       }),
       env: toolEnv
     })
@@ -1160,6 +1210,293 @@ export function runBudgetedOrchestratorLoop({
   return { state: state ?? { status: 'completed', stopReason: 'budget_exhausted', candidates: [], bestCandidateId: null }, guardTriggered, guardReason }
 }
 
+async function runTerminalBench(mode, opts) {
+  if (opts.account) {
+    throw new Error(
+      'Terminal-Bench refuses --account mode to avoid mounting host ~/.dsh credentials into containers. ' +
+      'Provide an API key env var (e.g. DEEPSEEK_API_KEY) or a trusted --base-url inference proxy.'
+    )
+  }
+  ensureCostCapValid({ ...opts, model: opts.model || 'deepseek-flash' })
+
+  const presetName = opts.preset || 'smoke'
+  if (opts.dryRun || !opts.live) {
+    const plan = {
+      ...buildTbenchDryRunPlan({ mode, presetName, opts }),
+      previewOnly: true,
+      liveRequested: false
+    }
+    console.log(opts.json ? JSON.stringify(plan, null, 2) : formatTbenchDryRunText(plan))
+    return
+  }
+
+  const isAutonomous = mode === 'tbench-autonomous'
+  if (isAutonomous && !opts.proposerCmd && !process.env.DSH_DEMO_PROPOSER_CMD) {
+    throw new Error('tbench-autonomous mode requires an external optimizer command via `--proposer-cmd "<cmd>"` or `DSH_DEMO_PROPOSER_CMD`.')
+  }
+
+  const effectiveTasksDir = opts.tasksDir
+    ? resolve(opts.tasksDir)
+    : join(resolveTbenchVaultDir(), 'tasks')
+  const inspected = inspectTbenchTasksDir({ tasksDir: effectiveTasksDir, presetName, requireExactCommit: true })
+  if (!inspected.ready) {
+    throw new Error(
+      `Terminal-Bench tasks for preset "${presetName}" are not ready at "${effectiveTasksDir}". Run \`npm run tbench:fetch\` first.`
+    )
+  }
+
+  const customHarborBin = opts.harborBin || process.env.DSH_TBENCH_HARBOR_BIN
+  if (!customHarborBin) {
+    const doctor = await runDoctor({
+      dataset: 'terminal-bench',
+      preset: presetName,
+      tasksDir: inspected.tasksDir,
+      apiKeyName: opts.apiKeyName ?? process.env.DSH_TBENCH_API_KEY_NAME ?? null
+    })
+    const tbMode = doctor.terminalBench?.modes?.[mode]
+    if (!tbMode?.runtimeAvailable) {
+      throw new Error(
+        `Terminal-Bench "${mode}" requires Docker, Harbor CLI (or uvx), and fetched v4.1.0 tasks. Run \`npm run tbench:doctor\` for details.`
+      )
+    }
+    if (!tbMode?.providerConfigured && !opts.baseUrl) {
+      throw new Error(
+        `Terminal-Bench "${mode}" requires an API key env var (e.g. DEEPSEEK_API_KEY) or --base-url trusted proxy.`
+      )
+    }
+  }
+
+  ensureDemoRootMarker(resolveRuntimeRoot())
+  const bins = resolveCoreBins()
+  const { manifest, preset, search, validation, holdout } = getTbenchPreset(presetName)
+  const tpl = loadTbenchTemplate(mode)
+  const repeats = opts.repeats ?? tpl.repeats ?? 1
+  const maxSteps = opts.maxSteps ?? tpl.maxSteps ?? preset.defaultMaxSteps ?? 30
+  const agentTimeoutSec = opts.agentTimeoutSec ?? preset.defaultAgentTimeoutSec ?? 900
+  const maxVerifierSec = Math.max(...[...search, ...validation, ...holdout].map(t => t.verifierTimeoutSec ?? 600))
+  // Orchestrator runs both baseline and candidate arms per replay compare call;
+  // keep +660s per arm strictly above harbor-replay's +600s child procTimeoutMs buffer.
+  const replayTimeoutMs = Math.max(1_800_000, (agentTimeoutSec + maxVerifierSec + 660) * 2 * repeats * 1000)
+
+  const { runId, runDir } = allocateRunDir(mode, opts)
+  const archiveDir = join(runDir, 'archive')
+  const reportsDir = join(runDir, 'reports')
+  const publicSearchTasksDir = join(runDir, 'public-search-tasks')
+  const proposerUsagePath = join(runDir, 'proposer-usage.jsonl')
+  const campaignPath = join(runDir, 'campaign.yaml')
+  const holdoutPath = join(runDir, 'holdout.yaml')
+
+  if (!opts.resume && existsSync(runDir)) {
+    chmodTreeWritable(runDir)
+    rmSync(runDir, { recursive: true, force: true })
+  }
+  mkdirSync(reportsDir, { recursive: true })
+  writeLatestRunPointer(mode, runId, runDir)
+
+  if (!opts.json) {
+    console.log(`DSH Agent RSI — Terminal-Bench ${manifest.tag} (${mode.toUpperCase()}, executionMode=${EXECUTION_MODE})`)
+  }
+  logStep(opts.json, 1, 4, 'Projecting Search-only instructions (Vault/Verifier/Holdout isolated)')
+  projectSearchInstructions({ tasksDir: inspected.tasksDir, searchTasks: search, outDir: publicSearchTasksDir })
+  logDetail(opts.json, `Dataset: ${manifest.dataset}@${manifest.tag} (${manifest.commit.slice(0, 12)}), preset=${presetName}`)
+  logDetail(opts.json, `Splits: ${search.length} search / ${validation.length} validation / ${holdout.length} holdout (0 record arms)`)
+
+  const model = opts.model || 'deepseek-flash'
+  const rateOpts = { customInputPer1M: opts.inputPricePer1M, customOutputPer1M: opts.outputPricePer1M }
+  const dshVersion = opts.dshVersion || manifest.defaultDshVersion
+  const envBackend = opts.envBackend || 'docker'
+
+  const toolEnv = {
+    DSH_REPLAY_BIN: process.env.DSH_TBENCH_REPLAY_BIN || HARBOR_REPLAY_BIN,
+    DSH_EVAL_BIN: bins.eval,
+    DSH_READER_BIN: bins.reader,
+    DSH_TBENCH_TASKS_DIR: inspected.tasksDir,
+    DSH_TBENCH_MODEL: model,
+    DSH_TBENCH_DSH_VERSION: dshVersion,
+    DSH_TBENCH_AGENT_TIMEOUT_SEC: String(agentTimeoutSec),
+    DSH_TBENCH_ENV: envBackend,
+    ...(opts.provider && { DSH_TBENCH_PROVIDER: opts.provider }),
+    ...(opts.reasoningEffort && { DSH_TBENCH_REASONING_EFFORT: opts.reasoningEffort }),
+    ...(opts.skipInstall && { DSH_TBENCH_SKIP_INSTALL: '1' }),
+    ...(opts.baseUrl && { DSH_TBENCH_BASE_URL: opts.baseUrl }),
+    ...(opts.apiKeyName && { DSH_TBENCH_API_KEY_NAME: opts.apiKeyName }),
+    ...(customHarborBin && { DSH_TBENCH_HARBOR_BIN: customHarborBin }),
+    DSH_DEMO_PROPOSER_USAGE_FILE: proposerUsagePath,
+    ...(opts.proposerCmd && { DSH_DEMO_PROPOSER_CMD: opts.proposerCmd }),
+    ...(!opts.stopOnPerfect && { DSH_DEMO_STOP_ON_PERFECT: '0' })
+  }
+
+  const targetMaxCandidates = opts.maxCandidates ?? tpl.budget?.maxCandidates ?? (isAutonomous ? 2 : 1)
+  const targetMaxRounds = opts.maxRounds ?? tpl.budget?.maxRounds ?? (isAutonomous ? 2 : 1)
+  const baseMaxReplayCalls = opts.maxReplayCalls ?? tpl.budget?.maxReplayCalls ?? 10
+  const hasBudgetGuard = opts.maxTotalModelCalls !== undefined || opts.maxCostUsd !== undefined
+  const stepPerCandidate = hasBudgetGuard
+  const allowOnePerRoundOverride = stepPerCandidate && !isAutonomous && opts.maxRounds === undefined
+  const effectiveMaxRounds = allowOnePerRoundOverride ? Math.max(targetMaxRounds, targetMaxCandidates) : targetMaxRounds
+
+  if (opts.resume && existsSync(campaignPath)) {
+    const existingCandidates = existsSync(join(archiveDir, 'state.json'))
+      ? (JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8')).budgetUsed?.candidates ?? 0)
+      : 0
+    updateCampaignBudget(
+      campaignPath,
+      {
+        ...opts,
+        maxCandidates: stepPerCandidate ? Math.max(1, existingCandidates) : targetMaxCandidates,
+        maxRounds: effectiveMaxRounds
+      },
+      { remainingReplayCallsCap: null, baseMaxReplayCalls }
+    )
+  } else {
+    buildTbenchCampaignConfig({
+      mode,
+      presetName,
+      outPath: campaignPath,
+      publicSearchTasksDir,
+      options: { ...opts, model },
+      ...(stepPerCandidate && {
+        maxCandidatesOverride: 1,
+        ...(allowOnePerRoundOverride && {
+          maxProposalsPerRoundOverride: 1,
+          maxRoundsOverride: effectiveMaxRounds
+        })
+      })
+    })
+  }
+
+  logStep(opts.json, 2, 4, 'Evaluating candidates via Harbor Fresh-Episode Docker (Search + Validation)')
+  const recordBudget = createRecordBudget()
+  const { state, guardTriggered: orchGuardTriggered, guardReason: orchGuardReason } = runBudgetedOrchestratorLoop({
+    orchestratorBin: bins.orchestrator,
+    campaignPath,
+    archiveDir,
+    proposerUsagePath,
+    recordBudget,
+    model,
+    rateOpts,
+    targetMaxCandidates,
+    stepPerCandidate,
+    initialResume: Boolean(opts.resume && existsSync(join(archiveDir, 'state.json'))),
+    maxTotalModelCalls: opts.maxTotalModelCalls ?? null,
+    maxCostUsd: opts.maxCostUsd ?? null,
+    repeats,
+    maxSteps,
+    maxReplayCalls: baseMaxReplayCalls,
+    replayTimeoutMs,
+    toolEnv
+  })
+  let guardTriggered = orchGuardTriggered
+  let guardReason = orchGuardReason
+
+  if (state.status === 'error') {
+    throw new Error(`Orchestrator Terminal-Bench campaign ended in error (stopReason=${state.stopReason}). Inspect ${join(archiveDir, 'events.jsonl')}.`)
+  }
+
+  let holdoutVerification = null
+  const bestId = state.bestCandidateId
+  logStep(opts.json, 3, 4, 'Checking candidate admission & Holdout verification (Fresh Episode)')
+  if (bestId && bestId !== 'seed') {
+    const midBudget = computeCombinedBudgetSummary({ recordBudget, archiveDir, proposerUsagePath, model, rateOpts })
+    const holdoutCallsNeed = holdout.length * 2 * repeats * maxSteps
+    if (!guardTriggered && opts.maxTotalModelCalls !== undefined && midBudget.totalModelCalls + holdoutCallsNeed > opts.maxTotalModelCalls) {
+      guardTriggered = true
+      guardReason = `Skipping Holdout: ${midBudget.totalModelCalls} + up to ${holdoutCallsNeed} exceeds --max-total-model-calls ${opts.maxTotalModelCalls}.`
+    } else if (!guardTriggered && opts.maxCostUsd !== undefined && ((midBudget.costKnown && midBudget.estimatedCostUsd >= opts.maxCostUsd) || (typeof midBudget.knownCostUsd === 'number' && midBudget.knownCostUsd >= opts.maxCostUsd))) {
+      guardTriggered = true
+      guardReason = `Skipping Holdout: spend already reached --max-cost-usd $${opts.maxCostUsd}.`
+    }
+
+    if (guardTriggered) {
+      logDetail(opts.json, guardReason)
+    } else {
+      buildTbenchHoldoutConfig({
+        project: `${tpl.project}-${presetName}`,
+        presetName,
+        outPath: holdoutPath,
+        templateMode: mode,
+        options: { ...opts, model }
+      })
+      spawnJsonTool(bins.orchestrator, ['--json'], {
+        cwd: DEMO_ROOT,
+        input: JSON.stringify({
+          action: 'verify',
+          archive: archiveDir,
+          holdout: holdoutPath,
+          candidate: bestId,
+          replayTimeoutMs
+        }),
+        env: toolEnv
+      })
+      const vp = join(archiveDir, 'holdout', bestId, 'verification.json')
+      if (existsSync(vp)) {
+        holdoutVerification = JSON.parse(readFileSync(vp, 'utf8'))
+      }
+    }
+  } else {
+    logDetail(opts.json, 'No non-seed candidate selected; skipping Holdout verification.')
+  }
+
+  logStep(opts.json, 4, 4, 'Writing reports & provenance summary')
+  const failureCategories = extractFailureCategoriesFromArchive(archiveDir, search, 'tbench-reward')
+  const budgetSummary = {
+    ...computeCombinedBudgetSummary({ recordBudget, archiveDir, proposerUsagePath, model, rateOpts }),
+    guardTriggered,
+    guardReason
+  }
+  const models = extractObservedModels({
+    recordList: [],
+    archiveDir,
+    requestedModel: model,
+    requestedProvider: opts.provider ?? null,
+    account: false
+  })
+
+  const summary = summarizeRun({
+    mode,
+    runId,
+    runDir,
+    quick: false,
+    simulated: false,
+    seed: null,
+    tasks: { search, validation, holdout, all: [...search, ...validation, ...holdout] },
+    state,
+    holdoutVerification,
+    failureCategories,
+    archiveDir,
+    reportsDir,
+    dbIntegrity: null,
+    budgetSummary,
+    models,
+    extraMeta: {
+      dataset: manifest.dataset,
+      datasetVersion: manifest.version,
+      datasetTag: manifest.tag,
+      datasetCommit: manifest.commit,
+      preset: presetName,
+      executionMode: EXECUTION_MODE,
+      environmentBackend: envBackend === 'docker' ? 'harbor-docker' : `harbor-${envBackend}`,
+      dshVersion,
+      effectiveLimits: { maxSteps, agentTimeoutSec, repeats },
+      contaminationDisclosure: manifest.contaminationDisclosure
+    }
+  })
+
+  writeDemoReports(summary, {
+    mdPath: join(reportsDir, 'demo-summary.md'),
+    htmlPath: join(reportsDir, 'demo-summary.html')
+  })
+  writeFileSync(join(runDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8')
+  writeFileSync(LATEST_PATH, JSON.stringify(summary, null, 2) + '\n', 'utf8')
+
+  if (opts.json) {
+    console.log(JSON.stringify(summary, null, 2))
+  } else {
+    logDetail(false, `Verdict: ${summary.outcome.overall} — ${summary.headline}`)
+    logDetail(false, `Execution: ${summary.executionMode} (${summary.environmentBackend}) | Dataset: ${summary.dataset}@${summary.datasetTag}`)
+    logDetail(false, `Report: ${join(reportsDir, 'demo-summary.html')}`)
+  }
+}
+
 function runReport(opts) {
   if (!existsSync(LATEST_PATH)) {
     const msg = 'No experiment report found yet. Run `npm run offline` (or `npm run quick -- --live`) first.'
@@ -1175,6 +1512,7 @@ function runReport(opts) {
   const fmtM = (n, src) => n ? (src === 'inferred' ? `${n} (inferred)` : n) : 'unknown'
   console.log(`DSH Agent RSI Demo — Latest Report (${summary.mode.toUpperCase()}${summary.quick ? ' / QUICK' : ''})`)
   if (summary.runId) console.log(`  Run ID     : ${summary.runId}`)
+  if (summary.dataset) console.log(`  Dataset    : ${summary.dataset}${summary.datasetTag ? `@${summary.datasetTag}` : ''} (${summary.executionMode ?? 'checkpoint_fork'})`)
   console.log(`  Verdict    : ${summary.outcome?.overall ?? 'inconclusive'}`)
   console.log(`  Search     : ${summary.outcome?.search ?? 'inconclusive'}`)
   if (summary.outcome?.validation) console.log(`  Validation : ${summary.outcome.validation}`)
@@ -1184,7 +1522,9 @@ function runReport(opts) {
   if (summary.models) {
     console.log(`  Models     : record=${fmtM(summary.models.record, summary.models.recordSource)} | eval=${fmtM(summary.models.evaluate, summary.models.evaluateSource)} (${summary.models.aligned === true ? 'aligned' : summary.models.aligned === false ? 'MISMATCH' : 'unknown'})`)
   }
-  console.log(`  DB Hash    : ${summary.dbIntegrity?.verified ? 'verified' : 'unknown'}`)
+  if (summary.dataset !== 'terminal-bench') {
+    console.log(`  DB Hash    : ${summary.dbIntegrity?.verified ? 'verified' : 'unknown'}`)
+  }
   console.log('  Files      :')
   for (const f of summary.reportFiles ?? []) {
     console.log(`    - ${f}`)
@@ -1214,7 +1554,7 @@ function runExport(opts) {
   let sourceSummary = null
   if (opts.runId) {
     if (!opts.mode) {
-      throw new Error('export with --run-id also requires --mode <offline|quick|minimal|autonomous>.')
+      throw new Error('export with --run-id also requires --mode <offline|quick|minimal|autonomous|tbench-smoke|tbench-autonomous>.')
     }
     sourceRunDir = runDirFor(opts.mode, validateRunId(opts.runId))
     if (!existsSync(sourceRunDir)) {
@@ -1343,15 +1683,41 @@ if (isDirectRun(import.meta.url)) {
     } else if (opts.cmd === 'offline') {
       await runOffline(opts)
     } else if (opts.cmd === 'quick' || opts.cmd === 'minimal' || opts.cmd === 'autonomous') {
-      await runLive(opts.cmd, opts)
+      if (opts.dataset === 'terminal-bench') {
+        await runTerminalBench(opts.cmd === 'autonomous' ? 'tbench-autonomous' : 'tbench-smoke', opts)
+      } else {
+        await runLive(opts.cmd, opts)
+      }
+    } else if (opts.cmd === 'tbench-smoke' || opts.cmd === 'tbench-autonomous') {
+      await runTerminalBench(opts.cmd, opts)
+    } else if (opts.cmd === 'tbench-fetch') {
+      const res = fetchTbenchDataset({
+        presetName: opts.preset || 'smoke',
+        tasksDir: opts.tasksDir ?? null,
+        force: opts.force
+      })
+      console.log(opts.json ? JSON.stringify(res, null, 2) : `Fetched Terminal-Bench ${res.tag} (${res.verifiedCount}/${res.taskCount} tasks) into ${res.tasksDir}`)
     } else if (opts.cmd === 'report') {
       runReport(opts)
     } else if (opts.cmd === 'export') {
       runExport(opts)
     } else if (opts.cmd === 'doctor') {
-      const report = await runDoctor({ verifyAuth: opts.verifyAuth })
+      const report = await runDoctor({
+        verifyAuth: opts.verifyAuth,
+        dataset: opts.verifyOracle ? 'terminal-bench' : opts.dataset,
+        preset: opts.preset,
+        tasksDir: opts.tasksDir ?? null,
+        apiKeyName: opts.apiKeyName ?? process.env.DSH_TBENCH_API_KEY_NAME ?? null,
+        verifyOracle: opts.verifyOracle,
+        oracleTasks: opts.oracleTask ? [opts.oracleTask] : null
+      })
       console.log(opts.json ? JSON.stringify(report, null, 2) : formatDoctorText(report))
-      process.exit(report.readiness.offline ? 0 : 1)
+      const ok = (opts.dataset === 'terminal-bench' || opts.verifyOracle)
+        ? (opts.verifyOracle
+            ? Boolean(report.terminalBench?.oracleCheck?.ok)
+            : Boolean(report.terminalBench?.modes?.['tbench-smoke']?.runtimeAvailable))
+        : Boolean(report.readiness.offline)
+      process.exit(ok ? 0 : 1)
     } else if (opts.cmd === 'reset') {
       const res = resetDemo({ dryRun: opts.dryRun, keepDb: opts.keepDb })
       if (opts.json) {

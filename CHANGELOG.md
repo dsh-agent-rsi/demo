@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Terminal-Bench `v4.1.0` Fresh-Episode P0 integration** (hybrid Node.js Adapter + optional Harbor CLI `>=0.31.0` + local Docker backend), keeping MiniShop SQLite and the 4 core `@dsh-agent-rsi/*` packages untouched:
+  - Pinned manifest (`datasets/terminal-bench/manifest.json`) locked to `harbor-framework/terminal-bench` tag `v4.1.0` (`4070d6cef56a7d20cb5dc98d5e10ada88a6b9440`), P0 `smoke` 2/1/1 split (`bun-sourcemap-leak`, `session-window-debug` / `risk-scorer-replay` / `mvcc-lsm-compaction`), multi-service exclusion rationale, and public benchmark contamination disclosure.
+  - On-demand Git sparse-checkout fetcher (`scripts/tbench-fetch.mjs`, `npm run tbench:fetch`) into Host Vault (`.demo/vault/benchmarks/terminal-bench-4.1/`, mode `0700`) with exact commit and SHA-256 directory verification.
+  - Thin Python Harbor agent subclass (`integrations/harbor/dsh_rsi_agent.py`) extending Harbor's official `DeepSeekHarness` plus container-side Cordis plugin (`integrations/harbor/dsh_rsi_cordis_plugin.mjs`) for candidate `system` prompt injection, safe Cordis `patch` merging (blocking protected IDs `llm-pi-ai`, `agent-default-model`, `dsh-rsi-harness-injector`), path-traversal/symlink guards, and hard `maxSteps`/`maxTreeSteps` caps.
+  - JSON v1 Fresh-Episode replay bridge (`scripts/lib/harbor-replay.mjs`) supporting `compare` and `inspect`, 5-field `dsh-events.jsonl` token usage parsing (preserving `null`), Harbor `reward.json > reward.txt` precedence + multi-metric + `ctrf.json` support, 8 bounded failure categories (`none`, `task_failed`, `verifier_error`, `environment_error`, `agent_setup_error`, `api_error`, `timeout`, `step_limit`), thinking-stream stripping, and secret redaction.
+  - Fail-closed Terminal-Bench evaluator (`evaluators/terminal-bench/{evaluation.yaml,tbench-reward.mjs}`), baseline & L1 preset prompts (`harness/terminal-bench/`), campaigns (`campaigns/tbench-{smoke,autonomous}.yaml`), and runner (`scripts/lib/tbench-runner.mjs`).
+  - CLI commands `npm run tbench:fetch`, `npm run tbench:doctor` (with zero-API-cost `--verify-oracle` NOP+Oracle Docker self-check), `npm run tbench:smoke`, and `npm run tbench:autonomous` (safe dry-run by default; `--account` refused in favor of API keys / `--api-key-name` / `--base-url` proxy).
+  - Unit & stub-Harbor end-to-end test coverage in `tests/terminal-bench.test.mjs` and `tests/test_dsh_rsi_agent.py`.
+
+### Changed
+- `proposers/external.mjs` strips `DSH_TBENCH_*`, `DSH_DEMO_HOME`, `DSH_REPLAY_BIN`, `DSH_EVAL_BIN`, and `DSH_READER_BIN` from child environments and tailors optimizer prompt boundaries for `dataset: "terminal-bench"` (exposing only `<runDir>/public-search-tasks/`).
+- `scripts/lib/progress.mjs` renders explicit `fresh_episode` / `harbor-docker` badges, public benchmark contamination disclosures, and `Holdout Verification (Fresh Episode)` labels for Terminal-Bench runs.
+- `scripts/lib/preflight-check.mjs` also flags Terminal-Bench verifier path references (`/logs/verifier`, `reward.json|txt`, `test_outputs.py`).
+
 ## [0.3.1] - 2026-12-24
 
 ### Added

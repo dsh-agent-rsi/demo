@@ -5,7 +5,14 @@ const FORBIDDEN_PATTERNS = [
   /answers\.json/i,
   /sql-result\.mjs/i,
   /holdout-[a-z0-9-]+/i,
-  /evaluators[\\/]/i
+  /evaluators[\\/]/i,
+  /solution[\\/]solve\.sh/i,
+  /tests[\\/](?:test\.sh|verify\.py|checks\.py|test_outputs\.py)/i,
+  /vault[\\/]benchmarks/i,
+  /harbor-canary/i,
+  /tbench-reward\.mjs/i,
+  /[\\/]logs[\\/]verifier\b/i,
+  /\breward\.(?:json|txt)\b/i
 ]
 
 const MAX_SYSTEM_CHARS = 4500

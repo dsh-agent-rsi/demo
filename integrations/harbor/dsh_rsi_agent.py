@@ -1,0 +1,369 @@
+"""DSH Agent RSI thin subclass of Harbor's official DeepSeekHarness adapter.
+
+Extends ``harbor.agents.installed.deepseek_harness.DeepSeekHarness`` without
+duplicating Node.js/DSH installation, provider routing, error classification,
+or ATIF trajectory generation. Adds only the RSI experiment capabilities
+missing from the upstream adapter:
+
+1. System prompt injection via DSH's Cordis ``systemPrompt`` service
+   (``replay:variant-system``, order 10300) rather than mutating user prompts.
+2. Safe L3 candidate Cordis patch merging with a protected-ID deny list so
+   candidate patches cannot override Harbor's inference route, API credentials,
+   or telemetry isolation.
+3. Optional hard step limits (``max_steps`` / ``max_tree_steps``) enforced via
+   ``agent/pre-step`` and exported to ``dsh-rsi-runtime.json``.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import uuid
+from pathlib import Path, PurePosixPath
+from typing import ClassVar, override
+
+import yaml
+from pydantic import Field
+
+from harbor.agents.installed.base import AgentAuthenticationError, with_prompt_template
+from harbor.agents.installed.deepseek_harness import (
+    _NODE_PATH_PREFIX,
+    DeepSeekHarness,
+    DeepSeekHarnessOptions,
+)
+from harbor.environments.base import BaseEnvironment
+from harbor.models.agent.context import AgentContext
+
+_PLUGIN_SOURCE_PATH = Path(__file__).resolve().parent / "dsh_rsi_cordis_plugin.mjs"
+_RUNTIME_SUMMARY_FILENAME = "dsh-rsi-runtime.json"
+_WIN_ABS_RE = re.compile(r"^[A-Za-z]:/")
+
+PatchEntry = dict[str, object]
+
+PROTECTED_PATCH_IDS: frozenset[str] = frozenset(
+    (
+        "llm-pi-ai",
+        "agent-default-model",
+        "llm-deepseek",
+        "llm-deepseek-account",
+        "session-telemetry-otel",
+        "session-title-llm",
+        "dsh-rsi-harness-injector",
+    )
+)
+
+
+class DshRsiHarnessOptions(DeepSeekHarnessOptions):
+    """Extended options for DSH Agent RSI experiments inside Harbor."""
+
+    system_prompt_file: str | None = Field(
+        default=None,
+        description="Host file path containing the candidate system prompt to inject via Cordis systemPrompt.",
+    )
+    candidate_patch_file: str | None = Field(
+        default=None,
+        description="Host YAML file path containing an L3 candidate Cordis patch list to merge safely.",
+    )
+    candidate_files_dir: str | None = Field(
+        default=None,
+        description="Optional host directory containing frozen candidate plugin/helper files to upload.",
+    )
+    max_steps: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional hard root-agent step cap enforced via Cordis agent/pre-step.",
+    )
+    max_tree_steps: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional combined root + local subagent step cap enforced via Cordis agent/pre-step.",
+    )
+
+
+def _rewrite_plugin_module_ref(raw_name: str, remote_files_dir: PurePosixPath | None) -> str:
+    """Rewrite relative local module paths into remote_files_dir, rejecting traversal and host URIs."""
+    normalized = raw_name.replace("\\", "/")
+    if normalized.lower().startswith("file:") or _WIN_ABS_RE.match(normalized) or normalized.startswith("/"):
+        raise ValueError(f"Candidate patch must not use absolute or URI host module path: '{raw_name}'")
+    rel = PurePosixPath(normalized)
+    if ".." in rel.parts:
+        raise ValueError(f"Candidate patch module path escapes candidate_files_dir: '{raw_name}'")
+    if normalized.startswith(("./", "../")) or normalized in (".", ".."):
+        if remote_files_dir is None:
+            raise ValueError(
+                f"Candidate patch references local module '{raw_name}', but candidate_files_dir was not provided."
+            )
+        return (remote_files_dir / rel).as_posix()
+    return raw_name
+
+
+def validate_and_merge_candidate_patch(
+    base_patches: list[PatchEntry],
+    candidate_entries: object,
+    remote_files_dir: PurePosixPath | None = None,
+) -> list[PatchEntry]:
+    """Validate candidate Cordis patch entries and append them after Harbor's base patch."""
+    if candidate_entries is None:
+        return list(base_patches)
+    if not isinstance(candidate_entries, list):
+        raise TypeError("Candidate Cordis patch YAML must be a top-level list of patch operations.")
+
+    merged: list[PatchEntry] = list(base_patches)
+    for idx, entry in enumerate(candidate_entries):
+        if not isinstance(entry, dict):
+            raise TypeError(f"Candidate patch entry[{idx}] must be a mapping.")
+
+        entry_id = entry.get("id")
+        if isinstance(entry_id, str) and entry_id in PROTECTED_PATCH_IDS:
+            raise ValueError(
+                f"Candidate patch entry[{idx}] cannot modify protected Harbor/RSI plugin id '{entry_id}'."
+            )
+
+        if "insert" in entry:
+            insert_list = entry["insert"]
+            if not isinstance(insert_list, list):
+                raise TypeError(f"Candidate patch entry[{idx}].insert must be a list.")
+            rewritten_inserts: list[PatchEntry] = []
+            for sub_idx, item in enumerate(insert_list):
+                if not isinstance(item, dict):
+                    raise TypeError(f"Candidate patch entry[{idx}].insert[{sub_idx}] must be a mapping.")
+                item_id = item.get("id")
+                if isinstance(item_id, str) and item_id in PROTECTED_PATCH_IDS:
+                    raise ValueError(
+                        f"Candidate patch entry[{idx}].insert[{sub_idx}] cannot use protected id '{item_id}'."
+                    )
+                item_copy: PatchEntry = dict(item)
+                if isinstance(item_copy.get("name"), str):
+                    item_copy["name"] = _rewrite_plugin_module_ref(item_copy["name"], remote_files_dir)
+                rewritten_inserts.append(item_copy)
+            entry_copy: PatchEntry = dict(entry)
+            entry_copy["insert"] = rewritten_inserts
+            merged.append(entry_copy)
+        else:
+            merged.append(dict(entry))
+
+    return merged
+
+
+def load_candidate_patch_yaml(patch_file: Path) -> list[PatchEntry]:
+    """Load and parse a candidate Cordis patch YAML file safely."""
+    raw = patch_file.read_text(encoding="utf-8")
+    parsed: object = yaml.safe_load(raw)
+    if parsed is None:
+        return []
+    if not isinstance(parsed, list):
+        raise TypeError(f"Candidate patch file '{patch_file}' must contain a YAML list.")
+    entries: list[PatchEntry] = []
+    for idx, item in enumerate(parsed):
+        if not isinstance(item, dict):
+            raise TypeError(f"Candidate patch file '{patch_file}' entry[{idx}] must be a mapping.")
+        entries.append(dict(item))
+    return entries
+
+
+class DshRsiHarborAgent(DeepSeekHarness):
+    """Harbor agent extending DeepSeekHarness with DSH Agent RSI harness injection."""
+
+    options_model: ClassVar[type[DeepSeekHarnessOptions] | None] = DshRsiHarnessOptions
+    options: DshRsiHarnessOptions
+
+    async def _upload_candidate_files(
+        self,
+        environment: BaseEnvironment,
+        host_dir: Path,
+        remote_dir: PurePosixPath,
+    ) -> None:
+        resolved_root = host_dir.resolve()
+        if not resolved_root.is_dir():
+            raise ValueError(f"candidate_files_dir does not exist or is not a directory: {host_dir}")
+
+        for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
+            cur = Path(dirpath)
+            for dname in dirnames:
+                if (cur / dname).is_symlink():
+                    raise ValueError(f"Refusing symlink directory inside candidate_files_dir: {cur / dname}")
+            dirnames[:] = sorted(d for d in dirnames if d not in (".git", "node_modules"))
+            rel_dir = cur.relative_to(resolved_root)
+            remote_cur = remote_dir / rel_dir.as_posix() if rel_dir != Path(".") else remote_dir
+            await self.exec_as_agent(
+                environment,
+                command=f"mkdir -p -m 700 {shlex.quote(remote_cur.as_posix())}",
+            )
+            for fname in sorted(filenames):
+                src = cur / fname
+                if src.is_symlink():
+                    raise ValueError(f"Refusing symlink inside candidate_files_dir: {src}")
+                content = src.read_text(encoding="utf-8")
+                await self._upload_config_text(
+                    environment,
+                    content=content,
+                    remote_path=(remote_cur / fname).as_posix(),
+                    filename=fname,
+                )
+
+    @override
+    @with_prompt_template
+    async def run(
+        self,
+        instruction: str,
+        environment: BaseEnvironment,
+        context: AgentContext,
+    ) -> None:
+        del context
+        if self.model_name is None or not self.model_name.strip():
+            raise ValueError("Model name is required for DshRsiHarborAgent.")
+
+        connection = self.model_connection
+        api_key = connection.api_key
+        if api_key is None or not api_key.strip():
+            raise AgentAuthenticationError(
+                f"No API key found for deepseek-harness (provider={connection.provider!r}). "
+                "Set the provider API key environment variable or pass --api-key-name."
+            )
+
+        model_id = (
+            connection.model_id
+            if connection.model_id is not None and connection.model_id.strip()
+            else self.model_name
+        )
+        base_url = self._resolve_base_url(connection)
+        wire_protocol = self._resolve_wire_protocol(connection)
+
+        run_dir = PurePosixPath(f"{self._REMOTE_RUNTIME_PREFIX}-{uuid.uuid4().hex}")
+        dsh_home = run_dir / "home"
+        patch_path = run_dir / "dsh-harbor-patch.yml"
+        instruction_path = run_dir / "dsh-instruction.txt"
+        plugin_remote_path = run_dir / "dsh_rsi_cordis_plugin.mjs"
+        system_remote_path = run_dir / "variant-system.md"
+        remote_files_dir = run_dir / "harness-files"
+        runtime_summary_path = self.environment_logs_dir / _RUNTIME_SUMMARY_FILENAME
+
+        await self.exec_as_agent(
+            environment,
+            command=(
+                f"mkdir -p -m 700 {shlex.quote(run_dir.as_posix())} "
+                f"{shlex.quote(dsh_home.as_posix())} && "
+                f"mkdir -p {shlex.quote(self.environment_logs_dir.as_posix())}"
+            ),
+        )
+
+        patch_doc = self._build_patch_document(
+            model_id=model_id,
+            base_url=base_url,
+            wire_protocol=wire_protocol,
+            provider=connection.provider,
+        )
+
+        system_text = ""
+        if self.options.system_prompt_file:
+            sys_file = Path(self.options.system_prompt_file)
+            if not sys_file.is_file():
+                raise ValueError(f"system_prompt_file not found: {sys_file}")
+            system_text = sys_file.read_text(encoding="utf-8")
+
+        need_rsi_plugin = bool(
+            system_text.strip()
+            or self.options.max_steps is not None
+            or self.options.max_tree_steps is not None
+        )
+        if need_rsi_plugin:
+            await self._upload_config_text(
+                environment,
+                content=_PLUGIN_SOURCE_PATH.read_text(encoding="utf-8"),
+                remote_path=plugin_remote_path.as_posix(),
+                filename="dsh_rsi_cordis_plugin.mjs",
+            )
+            plugin_cfg: dict[str, object] = {
+                "runtimeSummaryPath": runtime_summary_path.as_posix(),
+            }
+            if system_text.strip():
+                await self._upload_config_text(
+                    environment,
+                    content=system_text,
+                    remote_path=system_remote_path.as_posix(),
+                    filename="variant-system.md",
+                )
+                plugin_cfg["systemPromptFile"] = system_remote_path.as_posix()
+            if self.options.max_steps is not None:
+                plugin_cfg["maxSteps"] = self.options.max_steps
+            if self.options.max_tree_steps is not None:
+                plugin_cfg["maxTreeSteps"] = self.options.max_tree_steps
+
+            patch_doc.append(
+                {
+                    "insert": [
+                        {
+                            "id": "dsh-rsi-harness-injector",
+                            "name": plugin_remote_path.as_posix(),
+                            "config": plugin_cfg,
+                        }
+                    ]
+                }
+            )
+
+        uploaded_files_dir: PurePosixPath | None = None
+        if self.options.candidate_files_dir:
+            await self._upload_candidate_files(
+                environment,
+                Path(self.options.candidate_files_dir),
+                remote_files_dir,
+            )
+            uploaded_files_dir = remote_files_dir
+
+        if self.options.candidate_patch_file:
+            cand_entries = load_candidate_patch_yaml(Path(self.options.candidate_patch_file))
+            patch_doc = validate_and_merge_candidate_patch(
+                patch_doc,
+                cand_entries,
+                remote_files_dir=uploaded_files_dir,
+            )
+
+        patch_yaml = self._dump_patch_yaml(patch_doc)
+        self._last_instruction = instruction
+        await self._upload_config_text(
+            environment,
+            content=patch_yaml,
+            remote_path=patch_path.as_posix(),
+            filename="dsh-harbor-patch.yml",
+        )
+        await self._upload_config_text(
+            environment,
+            content=instruction,
+            remote_path=instruction_path.as_posix(),
+            filename="dsh-instruction.txt",
+        )
+
+        permission_mode = self.options.permission_mode
+        approval_policy = self.options.approval_policy
+        events_path = (self.environment_logs_dir / self._EVENTS_FILENAME).as_posix()
+
+        run_env: dict[str, str] = {
+            **connection.env,
+            **self.mcp_header_env.env,
+            "DSH_HOME": dsh_home.as_posix(),
+            "DSH_HARBOR_API_KEY": api_key,
+            "DSH_PERMISSION_MODE": permission_mode,
+        }
+        if not self.options.disable_web_search and self._is_native_deepseek_web_route(
+            connection=connection,
+            base_url=base_url,
+        ):
+            run_env["DEEPSEEK_API_KEY"] = api_key
+
+        cmd = (
+            f"{_NODE_PATH_PREFIX}; "
+            "{ exec 4>&1; status=$(exec 3>&1; { "
+            "dsh --profile headless "
+            f"--patch {shlex.quote(patch_path.as_posix())} "
+            "--json "
+            f"--permission-mode {shlex.quote(permission_mode)} "
+            f"--approval-policy {shlex.quote(approval_policy)} "
+            f"- < {shlex.quote(instruction_path.as_posix())} "
+            '3>&- 4>&- 2>&1; echo "$?" >&3; } | '
+            f"tee {shlex.quote(events_path)} 3>&- >&4"
+            ") || status=$?; exec 4>&-; "
+            'if [ "${status:-1}" != 0 ]; then exit "${status:-1}"; fi; }'
+        )
+
+        await self.exec_as_agent(environment, command=cmd, env=run_env)

@@ -4,8 +4,9 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PRESET_DIR = fileURLToPath(new URL('../harness/presets/', import.meta.url))
+const TBENCH_PRESET_DIR = fileURLToPath(new URL('../harness/terminal-bench/presets/', import.meta.url))
 
-const CATALOG = [
+const MINISHOP_CATALOG = [
   {
     name: 'candidate-a-schema-first',
     presetFile: 'schema-first.md',
@@ -26,8 +27,23 @@ const CATALOG = [
   }
 ]
 
-function loadPreset(fileName) {
-  return readFileSync(resolve(PRESET_DIR, fileName), 'utf8').trim()
+const TBENCH_CATALOG = [
+  {
+    name: 'candidate-a-repro-first',
+    presetFile: 'repro-first.md',
+    triggers: ['task_failed', 'step_limit'],
+    hypothesis: 'Reproduce the failure and inspect build/test configuration before patching to avoid blind edits.'
+  },
+  {
+    name: 'candidate-b-verify-artifacts',
+    presetFile: 'verify-artifacts.md',
+    triggers: ['task_failed', 'timeout'],
+    hypothesis: 'Add boundary testing and a final deliverable/path audit before terminating.'
+  }
+]
+
+function loadPreset(fileName, presetDir = PRESET_DIR) {
+  return readFileSync(resolve(presetDir, fileName), 'utf8').trim()
 }
 
 function loadFailureCategories(payload) {
@@ -70,6 +86,9 @@ export function proposeDeterministic(payload) {
     : 2
   const history = Array.isArray(payload?.history) ? payload.history : []
   const triedNames = new Set(history.map(h => h?.id ?? h?.name).filter(Boolean))
+  const isTbench = payload?.config?.dataset === 'terminal-bench'
+  const catalog = isTbench ? TBENCH_CATALOG : MINISHOP_CATALOG
+  const presetDir = isTbench ? TBENCH_PRESET_DIR : PRESET_DIR
 
   const stopOnPerfect =
     payload?.config?.stopOnPerfectPassRate !== false &&
@@ -98,7 +117,7 @@ export function proposeDeterministic(payload) {
   }
 
   const categories = loadFailureCategories(payload)
-  const untried = CATALOG.filter(item => !triedNames.has(item.name))
+  const untried = catalog.filter(item => !triedNames.has(item.name))
   if (untried.length === 0) {
     return {
       proposals: [],
@@ -116,12 +135,11 @@ export function proposeDeterministic(payload) {
     scored.sort((a, b) => (b.hits - a.hits) || (a.idx - b.idx))
   }
 
-  // First round proposes schema-first + semantic-verify (maxProposals=2) if available and relevant.
   const selected = scored.slice(0, maxProposals).map(({ item }) => ({
     name: item.name,
     hypothesis: item.hypothesis,
     variant: {
-      system: loadPreset(item.presetFile)
+      system: loadPreset(item.presetFile, presetDir)
     }
   }))
 
