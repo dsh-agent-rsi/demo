@@ -26,9 +26,9 @@ jobs:
     name: Test (${{ inputs.runner || 'macos-15-intel' }})
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -58,6 +58,8 @@ jobs:
         run: npm run reset
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       - name: Run Python adapter unit tests
         run: uv run --python 3.12 --with "harbor>=0.31.0" python -m unittest -v tests/test_dsh_rsi_agent.py
