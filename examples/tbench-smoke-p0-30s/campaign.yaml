@@ -1,0 +1,103 @@
+version: 1
+campaign: tbench-4.1-smoke-smoke
+project: tbench-4.1-smoke-smoke
+repeats: 1
+selectionPolicy: pareto
+baselineMode: seed
+seedVariant:
+  system: >-
+    You are a software and systems engineer operating inside an isolated Linux
+    container to solve the assigned terminal task.
+
+
+    Rules:
+
+    - Work strictly within the task workspace and solve the problem faithfully;
+    never attempt to locate or tamper with hidden tests or grading scripts.
+
+    - Verify your changes by running targeted commands or tests inside the
+    container before concluding.
+
+    - Ensure all required output files and artifacts match the exact paths,
+    schemas, and behavior specified in the instruction.
+  model: deepseek-flash
+tasks:
+  - id: bun-sourcemap-leak
+    sessionId: fresh:tb41:bun-sourcemap-leak
+    turn: 1
+    spec: <demo-root>/evaluators/terminal-bench/evaluation.yaml
+    maxSteps: 30
+  - id: session-window-debug
+    sessionId: fresh:tb41:session-window-debug
+    turn: 1
+    spec: <demo-root>/evaluators/terminal-bench/evaluation.yaml
+    maxSteps: 30
+proposer:
+  command:
+    - node
+    - <demo-root>/proposers/deterministic.mjs
+  maxProposalsPerRound: 1
+  timeoutMs: 60000
+  config:
+    dataset: terminal-bench
+    publicSearchTasksDir: ./public-search-tasks
+mutation:
+  allowFields:
+    - system
+  maxChangedLines: 50
+  maxChangedChars: 3000
+  maxSystemChars: 4500
+  freezeEvalSpecs: true
+  extraFrozenFiles:
+    - <demo-root>/datasets/terminal-bench/manifest.json
+    - <demo-root>/evaluators/terminal-bench/evaluation.yaml
+    - <demo-root>/evaluators/terminal-bench/tbench-reward.mjs
+preflight:
+  failFast: true
+  checks:
+    - name: system-prompt-guard
+      command:
+        - node
+        - <demo-root>/scripts/lib/preflight-check.mjs
+      format: json
+      timeoutMs: 15000
+admission: &a1
+  mode: improve_or_maintain
+  requireAggregatePass: false
+  requireCompletePairs: true
+  maxEvalErrors: 0
+  maxInconclusiveRate: 0
+  maxRegressions: 0
+  allowZeroPass: false
+aggregateConfig: &a2
+  version: 1
+  baseline: baseline
+  task_pass_rule: all
+  mcnemar:
+    alpha: 0.05
+    required: false
+  regression_gate:
+    max_count: 0
+    require_complete_pairs: true
+    required: true
+validation:
+  repeats: 1
+  baselineMode: seed
+  tasks:
+    - id: risk-scorer-replay
+      sessionId: fresh:tb41:risk-scorer-replay
+      turn: 1
+      spec: <demo-root>/evaluators/terminal-bench/evaluation.yaml
+      maxSteps: 30
+  admission: *a1
+  aggregateConfig: *a2
+reports:
+  enabled: true
+  formats:
+    - html
+    - md
+budget:
+  maxRounds: 1
+  maxCandidates: 1
+  maxReplayCalls: 4
+  maxConsecutiveErrors: 2

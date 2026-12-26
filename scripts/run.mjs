@@ -37,6 +37,7 @@ import {
   runDirFor,
   validateDataset,
   validateMode,
+  validateOfflineScenario,
   validateRunId
 } from './lib/paths.mjs'
 import { EXECUTION_MODE } from './lib/harbor-replay.mjs'
@@ -68,6 +69,7 @@ Commands:
   autonomous        Autonomous L2 live MiniShop RSI experiment using external CLI proposer (preview by default; pass --live)
   tbench-fetch      Download pinned Terminal-Bench v4.1.0 tasks via sparse-checkout into Host Vault
   tbench-smoke      Terminal-Bench v4.1.0 P0 smoke experiment (Fresh Episode via Harbor Docker; preview by default; pass --live)
+  tbench-quick      Terminal-Bench v4.1.0 P1 quick experiment (6/3/3 stratified split; alias for tbench-smoke --preset quick)
   tbench-autonomous Terminal-Bench v4.1.0 autonomous L2 experiment (Fresh Episode via Harbor Docker; preview by default; pass --live)
   report            Show paths and summary of the most recent experiment run
   export            Copy a run archive and portable relative-link reports to a persistent directory
@@ -77,8 +79,9 @@ Commands:
 Options:
   --live                     Explicitly execute paid live commands (preview by default)
   --quick                    Use the 12-execution Quick split (supported on offline/minimal/autonomous)
+  --scenario <NAME>          Offline demo scenario: improved (default) | overfit | maintained | regression
   --dataset <NAME>           Dataset selector: minishop (default) | terminal-bench
-  --preset <NAME>            Terminal-Bench split preset (default: smoke)
+  --preset <NAME>            Terminal-Bench split preset: smoke (default, 2/1/1) | quick (6/3/3)
   --tasks-dir <DIR>          Existing local Terminal-Bench tasks checkout (overrides Host Vault)
   --dsh-version <VER>        Pin @deepseek-ai/dsh version inside Harbor containers (default: manifest pin)
   --skip-install             Pass skip_install=true to Harbor agent (use pre-baked images)
@@ -122,8 +125,8 @@ function parseArgs(argv) {
   const cmd = (rawCmd === '--help' || rawCmd === '-h') ? 'help' : rawCmd
   const opts = {
     cmd,
-    dataset: (cmd === 'tbench-smoke' || cmd === 'tbench-autonomous' || cmd === 'tbench-fetch') ? 'terminal-bench' : 'minishop',
-    preset: 'smoke',
+    dataset: (cmd === 'tbench-smoke' || cmd === 'tbench-quick' || cmd === 'tbench-autonomous' || cmd === 'tbench-fetch') ? 'terminal-bench' : 'minishop',
+    preset: cmd === 'tbench-quick' ? 'quick' : 'smoke',
     json: false,
     account: false,
     resume: false,
@@ -136,11 +139,13 @@ function parseArgs(argv) {
     skipInstall: false,
     stopOnPerfect: true,
     force: false,
+    scenario: null,
     permissionMode: 'read-only'
   }
   const valueFlags = {
     '--dataset': 'dataset',
     '--preset': 'preset',
+    '--scenario': 'scenario',
     '--tasks-dir': 'tasksDir',
     '--dsh-version': 'dshVersion',
     '--agent-timeout-sec': 'agentTimeoutSec',
@@ -202,6 +207,7 @@ function parseArgs(argv) {
         opts[key] = n
       } else {
         if (key === 'dataset') validateDataset(raw)
+        if (key === 'scenario') validateOfflineScenario(raw)
         if (key === 'workspaceMode' && raw !== 'ephemeral' && raw !== 'persistent') {
           throw new Error(`Invalid --workspace-mode "${raw}": expected "ephemeral" or "persistent"`)
         }
@@ -219,6 +225,12 @@ function parseArgs(argv) {
   }
   if (opts.dryRun && opts.live) {
     throw new Error('Cannot combine --dry-run with --live.')
+  }
+  if (opts.scenario && opts.cmd !== 'offline') {
+    throw new Error('--scenario is only supported with the offline command.')
+  }
+  if (opts.scenario && opts.quick) {
+    throw new Error('--scenario requires the full 12-task offline split (omit --quick).')
   }
   return opts
 }
@@ -571,8 +583,10 @@ async function runOffline(opts) {
   mkdirSync(reportsDir, { recursive: true })
   writeLatestRunPointer('offline', runId, runDir)
 
+  const scenario = opts.scenario || 'improved'
   if (!opts.json) {
-    console.log(`DSH Agent RSI — Offline Experiment${opts.quick ? ' (QUICK)' : ''} (simulated model, real SQLite DB)`)
+    const scenarioTag = scenario !== 'improved' ? ` [scenario=${scenario}]` : ''
+    console.log(`DSH Agent RSI — Offline Experiment${opts.quick ? ' (QUICK)' : ''}${scenarioTag} (simulated model, real SQLite DB)`)
   }
   logStep(opts.json, 1, 6, 'Preparing environment')
   const envInfo = prepareEnvironment({ seed: tasks.seed })
@@ -586,6 +600,7 @@ async function runOffline(opts) {
     DSH_READER_BIN: bins.reader,
     MINISHOP_DB: envInfo.db.path,
     MINISHOP_DB_SHA256: envInfo.db.sha256,
+    DSH_DEMO_OFFLINE_SCENARIO: scenario,
     ...(!opts.stopOnPerfect && { DSH_DEMO_STOP_ON_PERFECT: '0' })
   }
 
@@ -657,7 +672,8 @@ async function runOffline(opts) {
     reportsDir,
     dbIntegrity,
     budgetSummary,
-    models: extractObservedModels({ archiveDir, requestedModel: 'minishop-sim-v1' })
+    models: extractObservedModels({ archiveDir, requestedModel: 'minishop-sim-v1' }),
+    extraMeta: { scenario }
   })
   writeDemoReports(summary, {
     mdPath: join(reportsDir, 'demo-summary.md'),
@@ -1294,8 +1310,9 @@ async function runTerminalBench(mode, opts) {
     : join(resolveTbenchVaultDir(), 'tasks')
   const inspected = inspectTbenchTasksDir({ tasksDir: effectiveTasksDir, presetName, requireExactCommit: true })
   if (!inspected.ready) {
+    const fetchHint = presetName !== 'smoke' ? `npm run tbench:fetch -- --preset ${presetName}` : 'npm run tbench:fetch'
     throw new Error(
-      `Terminal-Bench tasks for preset "${presetName}" are not ready at "${effectiveTasksDir}". Run \`npm run tbench:fetch\` first.`
+      `Terminal-Bench tasks for preset "${presetName}" are not ready at "${effectiveTasksDir}". Run \`${fetchHint}\` first.`
     )
   }
 
@@ -1387,7 +1404,8 @@ async function runTerminalBench(mode, opts) {
 
   const targetMaxCandidates = opts.maxCandidates ?? tpl.budget?.maxCandidates ?? (isAutonomous ? 2 : 1)
   const targetMaxRounds = opts.maxRounds ?? tpl.budget?.maxRounds ?? (isAutonomous ? 2 : 1)
-  const baseMaxReplayCalls = opts.maxReplayCalls ?? tpl.budget?.maxReplayCalls ?? 10
+  const minPresetReplayCalls = (search.length + validation.length) * targetMaxCandidates + holdout.length
+  const baseMaxReplayCalls = opts.maxReplayCalls ?? Math.max(tpl.budget?.maxReplayCalls ?? 10, minPresetReplayCalls)
   const hasBudgetGuard = opts.maxTotalModelCalls !== undefined || opts.maxCostUsd !== undefined
   const stepPerCandidate = hasBudgetGuard
   const allowOnePerRoundOverride = stepPerCandidate && !isAutonomous && opts.maxRounds === undefined
@@ -1573,6 +1591,7 @@ function runReport(opts) {
   const fmtM = (n, src) => n ? (src === 'inferred' ? `${n} (inferred)` : n) : 'unknown'
   console.log(`DSH Agent RSI Demo — Latest Report (${summary.mode.toUpperCase()}${summary.quick ? ' / QUICK' : ''})`)
   if (summary.runId) console.log(`  Run ID     : ${summary.runId}`)
+  if (summary.scenario) console.log(`  Scenario   : ${summary.scenario}`)
   if (summary.dataset) console.log(`  Dataset    : ${summary.dataset}${summary.datasetTag ? `@${summary.datasetTag}` : ''} (${summary.executionMode ?? 'checkpoint_fork'})`)
   console.log(`  Verdict    : ${summary.outcome?.overall ?? 'inconclusive'}`)
   console.log(`  Search     : ${summary.outcome?.search ?? 'inconclusive'}`)
@@ -1603,7 +1622,8 @@ const EXPORT_METADATA_FILES = [
   'search-records.json',
   'validation-records.json',
   'sessions.json',
-  'proposer-usage.jsonl'
+  'proposer-usage.jsonl',
+  'tbench-progress.log'
 ]
 
 function runExport(opts) {
@@ -1753,8 +1773,8 @@ if (isDirectRun(import.meta.url)) {
       } else {
         await runLive(opts.cmd, opts)
       }
-    } else if (opts.cmd === 'tbench-smoke' || opts.cmd === 'tbench-autonomous') {
-      await runTerminalBench(opts.cmd, opts)
+    } else if (opts.cmd === 'tbench-smoke' || opts.cmd === 'tbench-quick' || opts.cmd === 'tbench-autonomous') {
+      await runTerminalBench(opts.cmd === 'tbench-autonomous' ? 'tbench-autonomous' : 'tbench-smoke', opts)
     } else if (opts.cmd === 'tbench-fetch') {
       const res = fetchTbenchDataset({
         presetName: opts.preset || 'smoke',

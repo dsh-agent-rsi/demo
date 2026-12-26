@@ -71,6 +71,7 @@ export function renderSummaryMarkdown(summary, { baseDir = null } = {}) {
     ...(summary.runId ? [`- **Run ID**: \`${summary.runId}\``] : []),
     `- **Generated at**: ${summary.finishedAt}`,
     `- **Mode**: \`${summary.mode}\`${summary.simulated ? ' (simulated offline model against real SQLite DB)' : (isTbench ? ' (live Harbor Docker Fresh-Episode execution)' : ' (live DSH execution)')}`,
+    ...(summary.scenario ? [`- **Scenario**: \`${summary.scenario}\``] : []),
     `- **Optimization level**: ${summary.optimizationLevel ?? 'L1 (preset selection)'}`,
     datasetLine,
     integrityLine,
@@ -332,6 +333,7 @@ export function renderSummaryHtml(summary, { baseDir = null } = {}) {
       ${summary.runId ? `Run ID: <code>${escapeHtml(summary.runId)}</code> · ` : ''}Generated: ${escapeHtml(summary.finishedAt)} · ${isTbench ? '' : `Seed: <code>${escapeHtml(summary.seed)}</code> · `}
       Level: <code>${escapeHtml(summary.optimizationLevel ?? 'L1 (preset selection)')}</code> ·
       Mode: <code>${escapeHtml(summary.mode)}</code>${summary.simulated ? ' (simulated offline model against real SQLite)' : (isTbench ? ' (live Harbor Docker Fresh-Episode execution)' : ' (live DSH execution)')} ·
+      ${summary.scenario ? `Scenario: <code>${escapeHtml(summary.scenario)}</code> · ` : ''}
       Validation passed: <code>${escapeHtml(valPassed.length > 0 ? valPassed.join(', ') : 'none')}</code> ·
       Selected: <code>${escapeHtml(summary.bestCandidateId ?? 'none')}</code>${outcome.selectionReason ? ` (<code>${escapeHtml(outcome.selectionReason)}</code>)` : ''} ·
       ${dbBadge}${modelsHtml}

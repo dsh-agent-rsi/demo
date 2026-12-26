@@ -46,6 +46,7 @@ jobs:
           npm run quick -- --dry-run
           npm run minimal -- --dry-run --model deepseek-flash
           npm run tbench:smoke -- --dry-run --model deepseek-flash
+          npm run tbench:quick -- --dry-run --model deepseek-flash
           npm run tbench:autonomous -- --dry-run --model deepseek-flash
 
       - name: Run offline demo

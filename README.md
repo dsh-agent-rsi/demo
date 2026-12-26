@@ -34,21 +34,30 @@ Requires **Node.js >= 22** (built-in `node:sqlite`, zero native C++ build steps)
 | Mode | Preset / Split | Execution Mode | Worst-case arms | Goal |
 | --- | --- | --- | --- | --- |
 | `tbench-smoke` | `smoke` (`2/1/1`: `bun-sourcemap-leak`, `session-window-debug` / `risk-scorer-replay` / `mvcc-lsm-compaction`) | `fresh_episode` (`harbor-docker`) | **8** (`0` record arms) | P0 end-to-end real-task verification with built-in L1 presets (`repro-first`, `verify-artifacts`) |
-| `tbench-autonomous` | `smoke` (`2/1/1`) | `fresh_episode` (`harbor-docker`) | **14** (`0` record arms) | External CLI L2 autonomous prompt research on isolated Search-only instructions |
+| `tbench-quick` | `quick` (`6/3/3`: 12 stratified single-service CPU tasks across Software, ML, and Operations) | `fresh_episode` (`harbor-docker`) | **24** (`0` record arms) | P1 mixed-difficulty real RSI demo (triggers both improvement & regression gates) |
+| `tbench-autonomous` | `smoke` (`2/1/1`) or `--preset quick` (`6/3/3`) | `fresh_episode` (`harbor-docker`) | **14** (`smoke`) | External CLI L2 autonomous prompt research on isolated Search-only instructions |
 
 > **Fresh Episode vs. Checkpoint Replay**: Terminal-Bench executes each arm from a fresh Docker container (`executionMode: "fresh_episode"`, `validity: "fresh_episode"`, `replay: "fresh_episode"`, `0` record arms) rather than forking a recorded Git checkpoint. All reports and artifacts explicitly disclose this distinction instead of disguising Fresh-Episode runs as checkpoint forks.
+
+### Recommended 3-Tier Demo Experience Roadmap
+
+| Tier | Command | Est. Cost | What You Verify |
+| --- | --- | --- | --- |
+| **1. Zero-Cost Gate Suite** | `npm run offline` + `--scenario overfit / maintained / regression` | **\$0** | All 4 core RSI outcomes (`improved`, `overfit` blocked at Validation, `maintained` Occam tie-break `seed_preferred_over_admitted`, `regression` blocked by `maxRegressions: 0`) |
+| **2. Live Checkpoint Replay** | `npm run quick -- --live ...` (and `--no-early-stop`) | ~\$0.02 | Real same-checkpoint fork, `models.aligned` check, honest tie / efficiency Pareto optimization |
+| **3. Real Docker Engineering** | `npm run tbench:smoke -- --live ...` → `tbench:quick` / `tbench:autonomous` | \$0.24–\$2.00 | Fresh-Episode Harbor containers, DSH runtime caching (160.8s → 15.9s setup), live progress stream, zero-pass rejection, and autonomous L2 RSI |
 
 ## Research Capability Levels (L1 / L2 / L3)
 
 | Level | Capability | Status in `demo` |
 | --- | --- | --- |
-| **L1** | Automated evaluation & selection over built-in preset strategies | Implemented (`offline`, `quick`, `minimal`, `tbench-smoke`) |
+| **L1** | Automated evaluation & selection over built-in preset strategies | Implemented (`offline`, `quick`, `minimal`, `tbench-smoke`, `tbench-quick`) |
 | **L2** | Dynamic prompt generation from failure feedback via external CLI agent | Supported via `autonomous` and `tbench-autonomous` (`--proposer-cmd` / `DSH_DEMO_PROPOSER_CMD`) |
 | **L3** | Autonomous editing of Harness structure, tools, and multi-agent policies | Cordis `patch` + `files` injection supported in `DshRsiHarborAgent` (with protected ID deny list); autonomous L3 proposer search remains outside starter demo presets |
 
 ## Quick Start (MiniShop)
 
-> **Safe preview by default**: `npm run quick`, `npm run minimal`, `npm run autonomous`, `npm run tbench:smoke`, and `npm run tbench:autonomous` **never** call paid models unless you explicitly pass `--live`.
+> **Safe preview by default**: `npm run quick`, `npm run minimal`, `npm run autonomous`, `npm run tbench:smoke`, `npm run tbench:quick`, and `npm run tbench:autonomous` **never** call paid models unless you explicitly pass `--live`.
 >
 > **Windows PowerShell tip**: `npm.ps1` can drop forwarded arguments after `--`. On PowerShell, use `npm.cmd run quick -- --live --account` or invoke Node directly (`node --disable-warning=ExperimentalWarning scripts/run.mjs quick --live --account`).
 
@@ -60,8 +69,11 @@ npm ci
 # 1. Layered environment check (does NOT make paid API calls)
 npm run doctor
 
-# 2. Free end-to-end verification (no API key or dsh needed)
-npm run offline
+# 2. Free end-to-end verification across all 4 RSI verdict & gate scenarios (no API key or dsh needed)
+npm run offline                         # improved: Search ↑ -> Validation ✓ -> Holdout ✓
+npm run offline -- --scenario overfit   # Search ↑ -> Validation ✗ (Holdout skipped)
+npm run offline -- --scenario maintained # Tie with higher complexity -> seed_preferred_over_admitted
+npm run offline -- --scenario regression # Fixes 2, breaks 1 -> maxRegressions: 0 rejection
 
 # 3. Preview exact execution counts and estimated cost (safe default, 0 paid calls)
 npm run quick
@@ -90,6 +102,8 @@ Terminal-Bench `v4.1.0` tasks (Apache-2.0, pinned to commit `4070d6cef56a7d20cb5
 ```bash
 # 1. Sparse-checkout the pinned v4.1.0 P0 smoke split (4 single-service 2-CPU/4GB tasks)
 npm run tbench:fetch
+# Or fetch the P1 stratified quick split (6/3/3 = 12 tasks):
+npm run tbench:fetch -- --preset quick
 
 # 2. Check Docker, Harbor CLI (or uvx), Vault integrity, and API key hints (zero API cost)
 npm run tbench:doctor
@@ -99,6 +113,7 @@ npm run tbench:doctor -- --verify-oracle --task bun-sourcemap-leak
 
 # 4. Safe preview of Fresh-Episode arms & upper-bound call/cost estimates (0 paid calls)
 npm run tbench:smoke -- --model deepseek-flash
+npm run tbench:quick -- --model deepseek-flash
 
 # 5. Live Terminal-Bench P0 smoke run (API key or --base-url trusted proxy ONLY; --account is refused)
 DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00
@@ -107,6 +122,17 @@ DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash 
 # 6. Live autonomous L2 prompt search on Terminal-Bench (Research Agent only sees public-search-tasks/)
 DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00
 ```
+
+### Real Cloud Reference Example (`p0-smoke-30s`)
+
+Before spending your own API budget, inspect the sanitized archive from a real cloud execution on 2026-12-26 (`deepseek-flash`, Terminal-Bench `v4.1.0`, Harbor `0.31.0`, `@deepseek-ai/dsh@0.3.0-rc.4`, `maxSteps=30`, `fresh_episode`):
+
+- **Browse / download archive**: [`examples/tbench-smoke-p0-30s/`](examples/tbench-smoke-p0-30s/README.md)
+- **View HTML reports online**: [Summary report](https://dsh-agent-rsi.github.io/demos/tbench-smoke-p0-30s/reports/demo-summary.html) · [Paired aggregate report](https://dsh-agent-rsi.github.io/demos/tbench-smoke-p0-30s/archive/candidates/candidate-a-repro-first/reports/aggregate.html)
+- **Outcome**: `maintained` (`candidate-a-repro-first` rejected at `0/2` Search pass rate; Validation/Holdout skipped):
+  - `bun-sourcemap-leak`: `baseline` **35/37** (367.7s cold cache build) vs `candidate-a-repro-first` **28/37** (198.4s cache HIT)
+  - `session-window-debug`: `baseline` **6/9** (424.1s) vs `candidate-a-repro-first` **7/9** (415.9s)
+- **Measured cost**: **54 model calls**, `45,640` miss / `2,020,352` cache hit / `175,205` output tokens (**\$0.2361** peak / **\$0.1180** off-peak; `cacheWriteTokens: null`, `reasoningTokens: null`).
 
 ### Terminal-Bench Architecture, Isolation & Provenance
 
@@ -117,7 +143,7 @@ DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomou
 - **Verifier Precedence & Failure Taxonomy**: Enforces Harbor's `reward.json > reward.txt` precedence (supporting multi-metric dicts and `ctrf.json` summaries) and classifies every arm into 8 bounded categories: `none`, `task_failed`, `verifier_error`, `environment_error`, `agent_setup_error`, `api_error`, `timeout`, `step_limit`.
 - **Disclosures**:
   - **Public benchmark contamination**: Terminal-Bench `v4.1.0` is a public Apache-2.0 benchmark; local Vault isolation prevents agent-time leakage but cannot guarantee absence from model pretraining data.
-  - **Small-sample P0 smoke split (`2/1/1`)**: Designed for end-to-end feasibility verification, not statistical significance; P1 will expand to 12/24 tasks with stratified splits and repeated sampling.
+  - **Small-sample splits**: `smoke` (`2/1/1`) is for P0 feasibility verification; `quick` (`6/3/3`) adds cross-domain mixed tasks for P1 RSI demos without claiming formal statistical significance.
   - **Multi-service exclusions in P0**: Tasks with multi-service `docker-compose` / `[[verifier.collect]]` dependencies (`payments-pipeline-fix`, `nextjs-performance`, `legacy-utility-triage`) or high resource ceilings (`distributed-dedup`, `data-anonymization`) are explicitly excluded from the lightweight P0 `smoke` split in `datasets/terminal-bench/manifest.json`.
   - **Container TLS / pre-baked images**: In corporate or sandboxed networks with intercepting proxies where `npm install -g @deepseek-ai/dsh` hits container TLS errors, pre-bake `@deepseek-ai/dsh` into your container image and pass `--skip-install` alongside pinned `--dsh-version`.
 

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+<title>DSH Agent RSI Demo — TBENCH-SMOKE</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1.25rem; line-height: 1.5; }
+  h1, h2 { margin-top: 1.6rem; }
+  .banner { border: 1px solid #8884; border-radius: 10px; padding: 1rem 1.25rem; background: #4d6bfe14; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin: 0.75rem 0; }
+  .card { border: 1px solid #8884; border-radius: 8px; padding: 0.75rem 1rem; }
+  .label { font-size: 0.8rem; opacity: 0.75; }
+  .value { font-size: 1.2rem; font-weight: 600; margin-top: 0.25rem; }
+  table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.92rem; }
+  th, td { border-bottom: 1px solid #8883; padding: 0.55rem 0.6rem; text-align: left; vertical-align: top; }
+  .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+  .badge.ok { background: #10b98126; color: #047857; }
+  .badge.seed { background: #4d6bfe24; color: #3730a3; }
+  .badge.fail { background: #ef444424; color: #b91c1c; }
+  .badge.warn { background: #f59e0b29; color: #92400e; }
+  .muted { opacity: 0.78; font-size: 0.92rem; }
+  a { color: inherit; }
+  @media (prefers-color-scheme: dark) {
+    .badge.ok { color: #6ee7b7; }
+    .badge.seed { color: #a5b4fc; }
+    .badge.fail { color: #fca5a5; }
+    .badge.warn { color: #fcd34d; }
+  }
+</style>
+</head>
+<body>
+  <h1>DSH Agent RSI Demo — TBENCH-SMOKE</h1>
+  <div class="banner">
+    <span class="badge seed">maintained</span>
+    <strong> No candidate beat or passed admission gates over baseline (all candidates rejected, inconclusive, or errored).</strong>
+    <div class="muted">
+      Run ID: <code>p0-smoke-30s</code> · Generated: 2026-12-26T11:58:22.539Z · 
+      Level: <code>L1 (preset selection &amp; automated evaluation)</code> ·
+      Mode: <code>tbench-smoke</code> (live Harbor Docker Fresh-Episode execution) ·
+      Validation passed: <code>none</code> ·
+      Selected: <code>seed</code> (<code>no_candidate_admitted</code>) ·
+      Execution: <code>fresh_episode</code> (harbor-docker) · Dataset: <code>v4.1.0</code> · Eval: <code>deepseek-flash</code> (fresh_episode)
+    </div>
+    <p class="muted"><strong>Disclosure:</strong> Terminal-Bench v4.1.0 is a public benchmark. Even with strict local Vault/Verifier/Holdout isolation, prior exposure of public tasks during foundation model pretraining cannot be ruled out and must be disclosed alongside results.</p>
+  </div>
+
+  <h2>Candidates</h2>
+  <table>
+    <thead><tr><th>Candidate</th><th>Status</th><th>Stage</th><th>Search</th><th>Paired Δ</th><th>Validation</th><th>Hypothesis</th></tr></thead>
+    <tbody><tr>
+      <td><code>seed</code></td>
+      <td><span class="badge seed">seed</span></td>
+      <td><code>full</code></td>
+      <td>0/2 (0.0%)</td>
+      <td>—</td>
+      <td>—</td>
+      <td>Baseline seed configuration.</td>
+    </tr>
+<tr>
+      <td><code>candidate-a-repro-first</code></td>
+      <td><span class="badge fail">rejected</span></td>
+      <td><code>full</code></td>
+      <td>0/2 (0.0%)</td>
+      <td>0.0pp (vs 0.0%)</td>
+      <td>—</td>
+      <td>Reproduce the failure and inspect build/test configuration before patching to avoid blind edits.</td>
+    </tr></tbody>
+  </table>
+
+  <h2>Holdout Verification (Fresh Episode)</h2>
+  <p class="muted">Skipped (<code>no_candidate_admitted</code>): No non-seed candidate passed admission gates; Holdout verification was not run.</p>
+
+  <h2>Execution &amp; Budget Summary</h2>
+       <div class="grid">
+         <div class="card"><div class="label">Task Executions (Arms)</div><div class="value">4</div><div class="muted">usage: 4/4</div></div>
+         <div class="card"><div class="label">Recorded Model Calls</div><div class="value">54</div><div class="muted">proposer: 0 (0 unmetered)</div></div>
+         <div class="card"><div class="label">Estimated Total Cost</div><div class="value">$0.2361</div><div class="muted">costKnown: true</div></div>
+       </div>
+       <p class="muted"><strong>Telemetry completeness:</strong> partial (missing cacheWriteTokens=4/4, reasoningTokens=4/4; billableUsageComplete=<code>true</code>, telemetryComplete=<code>false</code>). Unreported optional fields do not imply extra billing.</p>
+       <p class="muted">Hard limits: <code>maxSteps</code>, <code>maxRounds</code>, <code>maxCandidates</code>, <code>maxReplayCalls</code>. Estimated/soft guards: <code>--max-total-model-calls</code>, <code>--max-cost-usd</code> (checked between tasks and candidates; proposer cost tracked separately).</p>
+       
+  <h2>Baseline Search Failure Analysis</h2><ul><li><code>task_failed</code>: 2</li></ul>
+  <h2>Generated Artifacts</h2><ul><li><a href="demo-summary.html"><code>demo-summary.html</code></a></li><li><a href="demo-summary.md"><code>demo-summary.md</code></a></li><li><a href="../archive/summary.md"><code>../archive/summary.md</code></a></li></ul>
+</body>
+</html>

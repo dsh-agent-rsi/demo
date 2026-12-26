@@ -200,13 +200,21 @@ export function formatTbenchDryRunText(plan) {
   lines.push('', '  Notes:')
   for (const note of plan.notes) lines.push(`    - ${note}`)
   if (plan.previewOnly) {
-    const costHint = plan.mode === 'tbench-autonomous' ? '2.00' : '1.00'
+    const presetFlag = plan.preset !== 'smoke' ? ` --preset ${plan.preset}` : ''
+    const fetchDoctorFlag = plan.preset !== 'smoke' ? ` -- --preset ${plan.preset}` : ''
+    const runCmd = plan.mode === 'tbench-autonomous'
+      ? `tbench:autonomous -- --live${presetFlag}`
+      : (plan.preset === 'quick' ? 'tbench:quick -- --live' : `${scriptName} -- --live${presetFlag}`)
+    const costHint = Math.max(
+      plan.mode === 'tbench-autonomous' ? 2 : 1,
+      Math.ceil((plan.estimatedCost?.peakUsdRange?.[1] ?? 1) * 2.5)
+    ).toFixed(2)
     lines.push(
       '',
       '  Preview only (no paid model calls). Verify with oracle first, then pass --live + budget cap:',
-      `    1. npm run tbench:fetch`,
-      `    2. npm run tbench:doctor -- --verify-oracle`,
-      `    3. DEEPSEEK_API_KEY=... npm run ${scriptName} -- --live --model deepseek-flash --max-steps ${plan.maxSteps} --max-total-model-calls ${plan.maxModelCallsUpperBound} --max-cost-usd ${costHint}`
+      `    1. npm run tbench:fetch${fetchDoctorFlag}`,
+      `    2. npm run tbench:doctor -- --verify-oracle${presetFlag}`,
+      `    3. DEEPSEEK_API_KEY=... npm run ${runCmd} --model deepseek-flash --max-steps ${plan.maxSteps} --max-total-model-calls ${plan.maxModelCallsUpperBound} --max-cost-usd ${costHint}`
     )
   }
   return lines.join('\n')
@@ -223,7 +231,7 @@ export function buildTbenchCampaignConfig({
   maxRoundsOverride = null,
   maxCandidatesOverride = null
 }) {
-  const { preset, search, validation } = getTbenchPreset(presetName)
+  const { preset, search, validation, holdout } = getTbenchPreset(presetName)
   const tpl = loadTbenchTemplate(mode)
   const isAutonomous = mode === 'tbench-autonomous'
   const baseSystem = readFileSync(TBENCH_BASELINE_SYSTEM_PATH, 'utf8').trim()
@@ -249,7 +257,9 @@ export function buildTbenchCampaignConfig({
     maxSteps
   })
 
-  const baseMaxReplayCalls = options.maxReplayCalls ?? tpl.budget?.maxReplayCalls ?? 10
+  const targetCands = options.maxCandidates ?? tpl.budget?.maxCandidates ?? (isAutonomous ? 2 : 1)
+  const minPresetReplayCalls = (search.length + validation.length) * targetCands + holdout.length
+  const baseMaxReplayCalls = options.maxReplayCalls ?? Math.max(tpl.budget?.maxReplayCalls ?? 10, minPresetReplayCalls)
   const effectiveMaxReplayCalls = remainingReplayCallsCap !== null
     ? Math.max(1, Math.min(baseMaxReplayCalls, remainingReplayCallsCap))
     : baseMaxReplayCalls

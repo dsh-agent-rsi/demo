@@ -259,7 +259,7 @@ if (isDirectRun(import.meta.url)) {
     const opts = parseCliArgs(process.argv.slice(2))
     if (opts.help) {
       console.log(
-        'Usage: node scripts/tbench-fetch.mjs [--preset smoke] [--tasks-dir <DIR>] [--force] [--json]\n' +
+        'Usage: node scripts/tbench-fetch.mjs [--preset smoke|quick] [--tasks-dir <DIR>] [--force] [--json]\n' +
         'Fetches pinned Terminal-Bench v4.1.0 tasks via git sparse-checkout into Host Vault (.demo/vault/benchmarks/terminal-bench-4.1/).'
       )
       process.exit(0)

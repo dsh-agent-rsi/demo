@@ -34,21 +34,30 @@
 | 模式 | 预设与切分 | 执行语义 | 最大执行臂数 | 目标 |
 | --- | --- | --- | --- | --- |
 | `tbench-smoke` | `smoke`（`2/1/1`：`bun-sourcemap-leak`、`session-window-debug` / `risk-scorer-replay` / `mvcc-lsm-compaction`） | `fresh_episode`（`harbor-docker`） | **8**（`0` 录制臂） | P0 真实工程任务闭环验证（内置 L1 策略 `repro-first` / `verify-artifacts`） |
-| `tbench-autonomous` | `smoke`（`2/1/1`） | `fresh_episode`（`harbor-docker`） | **14**（`0` 录制臂） | 基于隔离 `public-search-tasks/` 的外部 CLI L2 自主优化实验 |
+| `tbench-quick` | `quick`（`6/3/3`：覆盖 Software / ML / Operations 的 12 道单服务轻量 CPU 题） | `fresh_episode`（`harbor-docker`） | **24**（`0` 录制臂） | P1 混合难度真实 RSI 演示（兼顾提升空间与回归门禁） |
+| `tbench-autonomous` | `smoke`（`2/1/1`）或 `--preset quick`（`6/3/3`） | `fresh_episode`（`harbor-docker`） | **14**（`smoke`） | 基于隔离 `public-search-tasks/` 的外部 CLI L2 自主优化实验 |
 
 > **Fresh Episode 与 Checkpoint Replay 语义区分**：Terminal-Bench 每次执行均在全新 Docker 容器中从头运行（`executionMode: "fresh_episode"`、`validity: "fresh_episode"`、`replay: "fresh_episode"`、`0` 录制臂），不伪造 Checkpoint 分叉复现能力。所有产物与报告均明确标注该差异。
+
+### 推荐的三层 Demo 体验路线
+
+| 层级 | 命令 | 估算费用 | 主要测出什么情况 |
+| --- | --- | --- | --- |
+| **1. 零成本全门禁体验** | `npm run offline` + `--scenario overfit / maintained / regression` | **\$0** | 全部 4 种核心 RSI 判定（`improved`、`overfit` 验证拦截、`maintained` 奥卡姆平局 `seed_preferred_over_admitted`、`regression` 回归门禁 `maxRegressions: 0`） |
+| **2. 真实 Checkpoint Replay** | `npm run quick -- --live ...`（及 `--no-early-stop`） | ~\$0.02 | 同起点分叉、`models.aligned` 模型对齐校验、诚实平局 / 效率帕累托优化 |
+| **3. 真实 Docker 工程任务** | `npm run tbench:smoke -- --live ...` → `tbench:quick` / `tbench:autonomous` | \$0.24–\$2.00 | Fresh-Episode 容器、运行时缓存加速（160.8s → 15.9s）、实时进度流、零通过率拒绝与自主 L2 RSI |
 
 ## 研究能力分层（L1 / L2 / L3）
 
 | 层次 | 能力 | 当前状态 |
 | --- | --- | --- |
-| **L1** | 预设策略的自动评估与筛选 | 已实现（`offline` / `quick` / `minimal` / `tbench-smoke`） |
+| **L1** | 预设策略的自动评估与筛选 | 已实现（`offline` / `quick` / `minimal` / `tbench-smoke` / `tbench-quick`） |
 | **L2** | 基于失败反馈动态生成新 Prompt | 已支持 `autonomous` 与 `tbench-autonomous`（`--proposer-cmd` / `DSH_DEMO_PROPOSER_CMD`） |
 | **L3** | 自主修改 Harness 结构、工具与多代理协作策略 | `DshRsiHarborAgent` 已支持受保护 ID 校验下的 Cordis `patch` 与 `files` 注入；自主 L3 搜索策略暂不在入门预设范围内 |
 
 ## 快速开始（MiniShop）
 
-> **默认安全预览**：`npm run quick`、`npm run minimal`、`npm run autonomous`、`npm run tbench:smoke` 与 `npm run tbench:autonomous` 默认**不会**调用付费模型，必须显式传入 `--live` 才会执行真实实验。
+> **默认安全预览**：`npm run quick`、`npm run minimal`、`npm run autonomous`、`npm run tbench:smoke`、`npm run tbench:quick` 与 `npm run tbench:autonomous` 默认**不会**调用付费模型，必须显式传入 `--live` 才会执行真实实验。
 >
 > **Windows PowerShell 提示**：`npm.ps1` 包装器可能会吞掉 `--` 后的参数。在 PowerShell 下请使用 `npm.cmd run quick -- --live --account`，或直接调用 Node：`node --disable-warning=ExperimentalWarning scripts/run.mjs quick --live --account`。
 
@@ -60,8 +69,11 @@ npm ci
 # 1. 分层环境检查（不触发付费模型调用）
 npm run doctor
 
-# 2. 免费完整链路验证（无需 API Key 或 dsh）
-npm run offline
+# 2. 免费完整链路验证（覆盖全部 4 种 RSI 判定与门禁，无需 API Key 或 dsh）
+npm run offline                          # improved：Search ↑ → Validation ✓ → Holdout ✓
+npm run offline -- --scenario overfit    # Search ↑ → Validation ✗（跳过 Holdout）
+npm run offline -- --scenario maintained # 与基线平局且更复杂 → seed_preferred_over_admitted
+npm run offline -- --scenario regression # 修好 2 题破坏 1 题 → 触发 maxRegressions: 0 拒绝
 
 # 3. 预览任务执行次数与费用区间（默认安全预览，0 调用）
 npm run quick
@@ -90,6 +102,8 @@ Terminal-Bench `v4.1.0` 题目（Apache-2.0，固定 commit `4070d6cef56a7d20cb5
 ```bash
 # 1. 按需拉取固定版本 v4.1.0 的 P0 smoke 4 道单服务轻量题（2 CPU / 4 GB）
 npm run tbench:fetch
+# 或拉取 P1 分层 quick 切分（6/3/3 = 12 题）：
+npm run tbench:fetch -- --preset quick
 
 # 2. 检查 Docker、Harbor CLI（或 uvx）、Vault 校验和与 API Key 线索（零费用）
 npm run tbench:doctor
@@ -99,6 +113,7 @@ npm run tbench:doctor -- --verify-oracle --task bun-sourcemap-leak
 
 # 4. 预览 Fresh-Episode 执行次数与预算区间（默认安全预览，0 付费调用）
 npm run tbench:smoke -- --model deepseek-flash
+npm run tbench:quick -- --model deepseek-flash
 
 # 5. 运行真实 Terminal-Bench P0 smoke 实验（仅允许 API Key 或 --base-url 可信代理，拒绝 --account）
 DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00
@@ -107,6 +122,17 @@ DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash 
 # 6. Terminal-Bench 外部 CLI L2 自主优化（Research Agent 仅能读取 public-search-tasks/）
 DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00
 ```
+
+### 真实云端参考示例（`p0-smoke-30s`）
+
+在消耗你自己的 API 额度之前，可以先查看、下载并复现我们于 2026-12-26 在云端实跑完成的脱敏归档（`deepseek-flash`、Terminal-Bench `v4.1.0`、Harbor `0.31.0`、`@deepseek-ai/dsh@0.3.0-rc.4`、`maxSteps=30`、`fresh_episode`）：
+
+- **下载 / 浏览完整示例目录**：[`examples/tbench-smoke-p0-30s/`](examples/tbench-smoke-p0-30s/README.md)
+- **在线查看 HTML 报告**：[总览报告](https://dsh-agent-rsi.github.io/demos/tbench-smoke-p0-30s/reports/demo-summary.html) · [配对聚合报告](https://dsh-agent-rsi.github.io/demos/tbench-smoke-p0-30s/archive/candidates/candidate-a-repro-first/reports/aggregate.html)
+- **真实结论**：`maintained`（`candidate-a-repro-first` 在 Search 为 `0/2` 被拒绝，自动跳过 Validation / Holdout）：
+  - `bun-sourcemap-leak`：`baseline` **35/37**（367.7s，首次打包 268 MB 缓存）vs `candidate-a-repro-first` **28/37**（198.4s，命中缓存）
+  - `session-window-debug`：`baseline` **6/9**（424.1s）vs `candidate-a-repro-first` **7/9**（415.9s）
+- **实测消耗**：**54 次模型调用**，未命中 `45,640` / 缓存命中 `2,020,352` / 输出 `175,205` tokens（高峰 **\$0.2361** / 错峰 **\$0.1180**；`cacheWriteTokens: null`、`reasoningTokens: null`）。
 
 ### Terminal-Bench 混合架构、隔离与披露
 
@@ -117,7 +143,7 @@ DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomou
 - **评分优先级与 8 类故障分类**：严格遵循 Harbor `reward.json > reward.txt` 优先级（支持多指标字典与 `ctrf.json` 汇总），将每次执行归入 8 类有界状态：`none`、`task_failed`、`verifier_error`、`environment_error`、`agent_setup_error`、`api_error`、`timeout`、`step_limit`。
 - **实验局限披露**：
   - **公开基准污染说明**：Terminal-Bench `v4.1.0` 为公开 Apache-2.0 数据集；本地隔离能防止实验期泄漏，但无法保证基础模型预训练未接触过公开题目。
-  - **P0 小样本切分（`2/1/1`）**：仅用于端到端工程可行性验证，不具备统计显著性；后续 P1 将扩展至 12/24 题分层切分与重复采样。
+  - **切分规模说明**：`smoke`（`2/1/1`）仅用于 P0 端到端可行性验证；`quick`（`6/3/3`）提供跨领域混合题集用于 P1 演示，同样不宣称具备正式统计显著性。
   - **多服务/高资源题目排除**：`payments-pipeline-fix`、`nextjs-performance`、`legacy-utility-triage`（多服务 compose / `[[verifier.collect]]`）以及 `distributed-dedup`、`data-anonymization`（高 CPU/内存/超时上限）已在 `datasets/terminal-bench/manifest.json` 中显式排除在 P0 轻量 `smoke` 之外。
   - **容器 TLS 与预烘焙镜像**：若宿主机代理导致容器内 `npm install -g @deepseek-ai/dsh` 出现 TLS 校验错误，请使用预烘焙镜像并配合 `--skip-install` 与固定 `--dsh-version`。
 

@@ -1,0 +1,253 @@
+{
+  "mode": "tbench-smoke",
+  "runId": "p0-smoke-30s",
+  "quick": false,
+  "simulated": false,
+  "dataset": "terminal-bench",
+  "datasetVersion": "4.1.0",
+  "datasetTag": "v4.1.0",
+  "datasetCommit": "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440",
+  "preset": "smoke",
+  "executionMode": "fresh_episode",
+  "environmentBackend": "harbor-docker",
+  "dshVersion": "0.3.0-rc.4",
+  "effectiveLimits": {
+    "maxSteps": 30,
+    "agentTimeoutSec": 900,
+    "repeats": 1
+  },
+  "contaminationDisclosure": "Terminal-Bench v4.1.0 is a public benchmark. Even with strict local Vault/Verifier/Holdout isolation, prior exposure of public tasks during foundation model pretraining cannot be ruled out and must be disclosed alongside results.",
+  "optimizationLevel": "L1 (preset selection & automated evaluation)",
+  "seed": null,
+  "finishedAt": "2026-12-26T11:58:22.539Z",
+  "stopReason": "completed",
+  "budgetExhaustedDimension": null,
+  "bestCandidateId": "seed",
+  "outcome": {
+    "search": "maintained",
+    "validation": null,
+    "holdout": null,
+    "overall": "maintained",
+    "headline": "No candidate beat or passed admission gates over baseline (all candidates rejected, inconclusive, or errored).",
+    "selectedCandidateId": "seed",
+    "admittedCandidates": [],
+    "validationPassedCandidates": [],
+    "selectionReason": "no_candidate_admitted",
+    "holdoutSkipReason": "no_candidate_admitted",
+    "holdoutSkipMessage": "No non-seed candidate passed admission gates; Holdout verification was not run."
+  },
+  "headline": "No candidate beat or passed admission gates over baseline (all candidates rejected, inconclusive, or errored).",
+  "models": {
+    "record": null,
+    "evaluate": "deepseek-flash",
+    "recordSource": "not_applicable",
+    "evaluateSource": "observed",
+    "recordObserved": false,
+    "evaluateObserved": true,
+    "aligned": null,
+    "overrideApplied": null
+  },
+  "dbIntegrity": null,
+  "budgetSummary": {
+    "totalArms": 4,
+    "armsWithUsage": 4,
+    "armsMissingUsage": 0,
+    "billableUsageComplete": true,
+    "telemetryComplete": false,
+    "usageComplete": false,
+    "usageMissingCounts": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 4,
+      "outputTokens": 0,
+      "reasoningTokens": 4
+    },
+    "totalModelCalls": 54,
+    "usage": {
+      "inputTokens": 45640,
+      "cacheReadTokens": 2020352,
+      "cacheWriteTokens": null,
+      "outputTokens": 175205,
+      "reasoningTokens": null
+    },
+    "estimatedCostUsd": 0.23606,
+    "knownCostUsd": 0.23606,
+    "costKnown": true,
+    "rateSource": "https://api-docs.deepseek.com/quick_start/pricing/ (DeepSeek-V4.1-Flash-1214) [peak, 2026-12-23]",
+    "replay": {
+      "totalArms": 4,
+      "armsWithUsage": 4,
+      "armsMissingUsage": 0,
+      "billableUsageComplete": true,
+      "telemetryComplete": false,
+      "usageComplete": false,
+      "usageMissingCounts": {
+        "inputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 4,
+        "outputTokens": 0,
+        "reasoningTokens": 4
+      },
+      "modelCalls": 54,
+      "estimatedCostUsd": 0.23606,
+      "knownCostUsd": 0.23606,
+      "costKnown": true
+    },
+    "proposer": {
+      "calls": 0,
+      "meteredCalls": 0,
+      "unmeteredCalls": 0,
+      "usage": null,
+      "estimatedCostUsd": 0,
+      "knownCostUsd": 0,
+      "costKnown": true,
+      "note": "No external proposer calls."
+    },
+    "budgetEnforcement": {
+      "hardLimits": [
+        "maxSteps (compare/run)",
+        "maxRounds",
+        "maxCandidates",
+        "maxReplayCalls"
+      ],
+      "estimatedGuards": [
+        "--max-total-model-calls (checked between tasks/candidates)",
+        "--max-cost-usd (estimated soft guard checked between tasks/candidates)"
+      ]
+    },
+    "guardTriggered": false,
+    "guardReason": null
+  },
+  "splits": {
+    "search": 2,
+    "validation": 1,
+    "holdout": 1
+  },
+  "candidates": [
+    {
+      "id": "seed",
+      "status": "seed",
+      "stage": "full",
+      "hypothesis": "Baseline seed configuration.",
+      "reason": "initial seed",
+      "metrics": {
+        "taskCount": 2,
+        "repeatCount": 2,
+        "totalRuns": 2,
+        "passRuns": 0,
+        "failRuns": 2,
+        "errorCount": 0,
+        "inconclusiveCount": 0,
+        "skippedCount": 0,
+        "inconclusiveRate": 0,
+        "passRate": 0,
+        "strictPassRate": 0,
+        "flaky": false,
+        "wilson95Low": 0,
+        "wilson95High": 0.6576197724933469,
+        "regressionRate": null,
+        "strictRegressionRate": null,
+        "regressedCount": null,
+        "nonPassFromPassCount": null,
+        "fixedCount": null,
+        "completePairs": null,
+        "score": 0,
+        "steps": 12,
+        "outputTokens": 43134,
+        "treeSteps": 12,
+        "treeOutputTokens": 43134,
+        "subagentCount": null
+      },
+      "validation": null
+    },
+    {
+      "id": "candidate-a-repro-first",
+      "status": "rejected",
+      "stage": "full",
+      "hypothesis": "Reproduce the failure and inspect build/test configuration before patching to avoid blind edits.",
+      "reason": "Candidate passRate is 0.000 (zero passing runs; set allowZeroPass: true to override).",
+      "metrics": {
+        "taskCount": 2,
+        "repeatCount": 2,
+        "totalRuns": 2,
+        "passRuns": 0,
+        "failRuns": 2,
+        "errorCount": 0,
+        "inconclusiveCount": 0,
+        "skippedCount": 0,
+        "inconclusiveRate": 0,
+        "passRate": 0,
+        "strictPassRate": 0,
+        "flaky": false,
+        "wilson95Low": 0,
+        "wilson95High": 0.6576197724933469,
+        "regressionRate": null,
+        "strictRegressionRate": null,
+        "regressedCount": 0,
+        "nonPassFromPassCount": 0,
+        "fixedCount": 0,
+        "completePairs": true,
+        "score": 0,
+        "steps": 15,
+        "outputTokens": 44468.5,
+        "treeSteps": 15,
+        "treeOutputTokens": 44468.5,
+        "subagentCount": null
+      },
+      "pairedBaselineMetrics": {
+        "taskCount": 2,
+        "repeatCount": 2,
+        "totalRuns": 2,
+        "passRuns": 0,
+        "failRuns": 2,
+        "errorCount": 0,
+        "inconclusiveCount": 0,
+        "skippedCount": 0,
+        "inconclusiveRate": 0,
+        "passRate": 0,
+        "strictPassRate": 0,
+        "flaky": false,
+        "wilson95Low": 0,
+        "wilson95High": 0.6576197724933469,
+        "regressionRate": null,
+        "strictRegressionRate": null,
+        "regressedCount": null,
+        "nonPassFromPassCount": null,
+        "fixedCount": null,
+        "completePairs": null,
+        "score": 0,
+        "steps": 12,
+        "outputTokens": 43134,
+        "treeSteps": 12,
+        "treeOutputTokens": 43134,
+        "subagentCount": null
+      },
+      "pairedDelta": {
+        "passRate": 0,
+        "strictPassRate": 0,
+        "score": 0,
+        "treeSteps": 3,
+        "treeOutputTokens": 1334.5
+      },
+      "validation": null
+    }
+  ],
+  "holdout": null,
+  "failureCategories": {
+    "task_failed": 2
+  },
+  "runDir": ".",
+  "reportsDir": "reports",
+  "archiveDir": "archive",
+  "reportFiles": [
+    "reports/demo-summary.html",
+    "reports/demo-summary.md",
+    "archive/summary.md"
+  ],
+  "relativeReportFiles": [
+    "demo-summary.html",
+    "demo-summary.md",
+    "../archive/summary.md"
+  ],
+  "exportedAt": "2026-12-26T12:18:53.380Z"
+}

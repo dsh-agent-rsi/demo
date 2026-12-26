@@ -1,0 +1,2102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>Aggregate · candidate-a-repro-first</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --border: #d9dee6;
+  --text: #17202a;
+  --muted: #5a6675;
+  --accent: #2f54eb;
+  --accent-bg: #eef2ff;
+  --ok: #137333;
+  --ok-bg: #e6f4ea;
+  --warn: #b06000;
+  --warn-bg: #fef7e0;
+  --err: #c5221f;
+  --err-bg: #fce8e6;
+  --info: #1967d2;
+  --info-bg: #e8f0fe;
+  --add-bg: #e6ffec;
+  --add-fg: #116329;
+  --del-bg: #ffebe9;
+  --del-fg: #82071e;
+  --hunk-bg: #eef2ff;
+  --hunk-fg: #364fc7;
+  --snap-bg: #e8f0fe;
+  --snap-border: #8ab4f8;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1116;
+    --surface: #161b22;
+    --surface-2: #1f2630;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #7aa2ff;
+    --accent-bg: #1a2440;
+    --ok: #56d364;
+    --ok-bg: #12261a;
+    --warn: #e3b341;
+    --warn-bg: #2b210e;
+    --err: #ff7b72;
+    --err-bg: #2e1619;
+    --info: #79c0ff;
+    --info-bg: #13253a;
+    --add-bg: #122a1b;
+    --add-fg: #7ee787;
+    --del-bg: #321619;
+    --del-fg: #ffa198;
+    --hunk-bg: #1c233a;
+    --hunk-fg: #a5b4fc;
+    --snap-bg: #15253d;
+    --snap-border: #3b6ea5;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1116;
+  --surface: #161b22;
+  --surface-2: #1f2630;
+  --border: #30363d;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #7aa2ff;
+  --accent-bg: #1a2440;
+  --ok: #56d364;
+  --ok-bg: #12261a;
+  --warn: #e3b341;
+  --warn-bg: #2b210e;
+  --err: #ff7b72;
+  --err-bg: #2e1619;
+  --info: #79c0ff;
+  --info-bg: #13253a;
+  --add-bg: #122a1b;
+  --add-fg: #7ee787;
+  --del-bg: #321619;
+  --del-fg: #ffa198;
+  --hunk-bg: #1c233a;
+  --hunk-fg: #a5b4fc;
+  --snap-bg: #15253d;
+  --snap-border: #3b6ea5;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+}
+code, pre, .mono { font-family: var(--mono); }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.topbar-left, .topbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.brand {
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  white-space: nowrap;
+}
+.badge.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.badge.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.badge.error { background: var(--err-bg); color: var(--err); border-color: transparent; }
+.badge.info { background: var(--info-bg); color: var(--info); border-color: transparent; }
+.badge.snap { background: var(--snap-bg); color: var(--info); border-color: var(--snap-border); }
+.meta-pill {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+button, select, input[type="search"] {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+button { cursor: pointer; }
+button:hover { background: var(--surface-2); }
+button.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.container {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 16px 20px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.banner {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+.banner.warn { background: var(--warn-bg); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.banner.error { background: var(--err-bg); color: var(--err); border-color: color-mix(in srgb, var(--err) 35%, transparent); }
+.banner.info { background: var(--info-bg); color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 13px;
+}
+.card-body { padding: 14px; }
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 16px;
+}
+.kv-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.kv-value { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+.stability-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.stability-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.table-wrap { overflow-x: auto; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+th, td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+tr:last-child td { border-bottom: none; }
+td.num, th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.delta-tag {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.delta-pos { color: var(--warn); }
+.delta-neg { color: var(--ok); }
+.na { color: var(--muted); font-style: italic; }
+.variant-chip {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  max-width: 280px;
+  word-break: break-word;
+}
+.split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 900px) {
+  .split-grid { grid-template-columns: 1fr; }
+}
+.pre-box {
+  margin: 0;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  max-height: 460px;
+  overflow-y: auto;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.diff-file {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-top: 10px;
+  overflow: hidden;
+}
+.diff-file > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--surface-2);
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 12px;
+  list-style: none;
+}
+.diff-file > summary::-webkit-details-marker { display: none; }
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.diff-table td {
+  border: none;
+  padding: 0 8px;
+  white-space: pre;
+}
+.diff-ln {
+  width: 48px;
+  min-width: 48px;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+  border-right: 1px solid var(--border);
+}
+.diff-sign { width: 18px; user-select: none; text-align: center; }
+.diff-line-add { background: var(--add-bg); color: var(--add-fg); }
+.diff-line-del { background: var(--del-bg); color: var(--del-fg); }
+.diff-line-hunk { background: var(--hunk-bg); color: var(--hunk-fg); font-weight: 600; }
+.diff-line-meta { color: var(--muted); font-style: italic; }
+.line-diff-grid {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 460px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.line-diff-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px 1fr;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+.line-diff-row:last-child { border-bottom: none; }
+.line-diff-cell { padding: 1px 8px; white-space: pre-wrap; word-break: break-word; }
+.line-diff-cell.ln { color: var(--muted); text-align: right; background: var(--surface-2); border-right: 1px solid var(--border); user-select: none; }
+.line-diff-cell.del { background: var(--del-bg); color: var(--del-fg); }
+.line-diff-cell.add { background: var(--add-bg); color: var(--add-fg); }
+.line-diff-cell.chg-l { background: var(--del-bg); color: var(--del-fg); }
+.line-diff-cell.chg-r { background: var(--add-bg); color: var(--add-fg); }
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.turn-block {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.turn-block > summary {
+  padding: 9px 14px;
+  background: var(--surface-2);
+  cursor: pointer;
+  font-weight: 600;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.turn-body { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.step-block {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.step-block > summary {
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.event-row {
+  border-top: 1px solid var(--border);
+  padding: 7px 10px;
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+  align-items: start;
+}
+.event-row.is-snap { background: color-mix(in srgb, var(--snap-bg) 55%, var(--surface)); }
+.event-row.is-failed { background: color-mix(in srgb, var(--err-bg) 65%, var(--surface)); }
+.seq-gutter {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: right;
+  padding-top: 2px;
+}
+.event-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.event-type { font-family: var(--mono); font-weight: 600; font-size: 12.5px; }
+.event-text { margin-top: 6px; }
+.event-text summary { font-size: 12px; color: var(--muted); cursor: pointer; }
+.file-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.file-chip {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.file-chip.add { background: var(--add-bg); color: var(--add-fg); border-color: transparent; }
+.file-chip.del { background: var(--del-bg); color: var(--del-fg); border-color: transparent; }
+.raw-drawer summary {
+  padding: 10px 14px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  background: var(--surface-2);
+}
+.hidden { display: none !important; }
+.muted { color: var(--muted); font-size: 12px; }
+.small-btn { padding: 2px 7px; font-size: 11px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+<div class="topbar-left">
+<span class="brand">Aggregate · candidate-a-repro-first</span>
+<span class="badge info">eval-aggregate</span>
+<span class="badge ok">pass</span>
+<span class="meta-pill">project: tbench-4.1-smoke-smoke</span>
+<span class="meta-pill">baseline</span><button type="button" class="small-btn" data-copy-text="baseline">Copy ID</button>
+
+</div>
+<div class="topbar-right">
+
+<button type="button" id="toggle-theme">Toggle theme</button>
+</div>
+</header>
+<main class="container">
+
+<div class="banner" style="background:var(--ok-bg);color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)"><strong>Verdict:</strong> <span class="badge ok">pass</span> &nbsp; <strong>Score:</strong> <span class="na">N/A</span><div style="margin-top:4px">1/1 treatment group(s) passed aggregate gates (candidate-a-repro-first).</div></div>
+<section class="card"><div class="card-header"><span>Aggregate Metadata</span></div><div class="card-body">
+<div class="kv-grid"><div><div class="kv-label">Baseline</div><div class="kv-value">baseline</div></div><div><div class="kv-label">Task Count</div><div class="kv-value">2</div></div><div><div class="kv-label">Task Pass Rule</div><div class="kv-value">all</div></div><div><div class="kv-label">Duration</div><div class="kv-value">5 ms</div></div><div><div class="kv-label">Config Hash</div><div class="kv-value">68401ce3723063301f33a13c70cb29b17e7b5800bf608dc1422e61c0b601cdf1</div></div><div><div class="kv-label">Config Path</div><div class="kv-value">—</div></div></div>
+</div></section>
+<section class="card"><div class="card-header"><span>Group Reliability</span></div>
+<div class="table-wrap"><table><thead><tr><th>Group</th><th class="num">Tasks</th><th class="num">Runs</th><th class="num">Pass/Total</th><th class="num">Pass Rate</th><th class="num">Strict Rate</th><th>Wilson 95% CI</th><th>Flaky</th><th class="num">Task Pass/Total</th></tr></thead><tbody><tr><td><strong>baseline</strong> <span class="badge info">baseline</span></td><td class="num">2</td><td class="num">2</td><td class="num">0/2</td><td class="num">0.0%</td><td class="num">0.0%</td><td class="mono">[0.0%, 65.8%]</td><td><span class="badge ok">stable</span></td><td class="num">0/2</td></tr><tr><td><strong>candidate-a-repro-first</strong></td><td class="num">2</td><td class="num">2</td><td class="num">0/2</td><td class="num">0.0%</td><td class="num">0.0%</td><td class="mono">[0.0%, 65.8%]</td><td><span class="badge ok">stable</span></td><td class="num">0/2</td></tr></tbody></table></div></section>
+<section class="card"><div class="card-header"><span>Treatment Comparisons (Task-level Exact One-sided McNemar)</span></div>
+<div class="table-wrap"><table><thead><tr><th>Treatment</th><th>Verdict</th><th>McNemar</th><th>Discordant</th><th class="num">p-value</th><th>Power</th><th>Regression</th><th>Explain</th></tr></thead><tbody><tr><td><strong>candidate-a-repro-first</strong></td><td><span class="badge ok">pass</span></td><td><span class="badge warn">inconclusive</span></td><td class="mono">b=0, c=0 (d=0)</td><td class="mono">1.0000</td><td><span class="badge warn">underpowered</span></td><td><span class="badge neutral">N/A (0/0)</span></td><td>All 1 required gate passed.</td></tr></tbody></table></div></section>
+<details class="card raw-drawer" open><summary>Aggregate Gates: candidate-a-repro-first (2)</summary>
+<div class="table-wrap"><table><thead><tr><th>Evaluator</th><th>Type</th><th>Gate</th><th>Status</th><th class="num">Score</th><th class="num">Duration</th><th>Explain &amp; Evidence</th></tr></thead><tbody><tr><td class="mono"><strong>mcnemar</strong></td><td><span class="badge info">mcnemar</span></td><td><span class="muted">advisory</span></td><td><span class="badge warn">inconclusive</span></td><td class="num"><span class="na">N/A</span></td><td class="num">N/A</td><td>One-sided McNemar underpowered (b=0, c=0, discordant=0 &lt; 5 needed for alpha=0.05, p=1.0000).<details class="event-text"><summary>Evidence</summary><pre class="pre-box" style="margin-top:6px">{
+  &quot;pairedTasks&quot;: 2,
+  &quot;excludedTasks&quot;: 0,
+  &quot;unpairedBaselineTasks&quot;: 0,
+  &quot;unpairedTreatmentTasks&quot;: 0,
+  &quot;bothPass&quot;: 0,
+  &quot;bothFail&quot;: 2,
+  &quot;b&quot;: 0,
+  &quot;c&quot;: 0,
+  &quot;discordant&quot;: 0,
+  &quot;pValue&quot;: 1,
+  &quot;alpha&quot;: 0.05,
+  &quot;minDiscordantForAlpha&quot;: 5,
+  &quot;underpowered&quot;: true,
+  &quot;significant&quot;: false,
+  &quot;status&quot;: &quot;inconclusive&quot;
+}</pre></details></td></tr><tr><td class="mono"><strong>regression_gate</strong></td><td><span class="badge info">regression_gate</span></td><td><span class="badge warn">required</span></td><td><span class="badge ok">pass</span></td><td class="num"><span class="na">N/A</span></td><td class="num">N/A</td><td>Regression gate passed (regressed=0/0, strict=0/0).<details class="event-text"><summary>Evidence</summary><pre class="pre-box" style="margin-top:6px">{
+  &quot;pairedTasks&quot;: 2,
+  &quot;excludedTasks&quot;: 0,
+  &quot;unpairedBaselineTasks&quot;: 0,
+  &quot;unpairedTreatmentTasks&quot;: 0,
+  &quot;completePairs&quot;: true,
+  &quot;baselinePassCount&quot;: 0,
+  &quot;strictBaselinePassCount&quot;: 0,
+  &quot;regressedCount&quot;: 0,
+  &quot;nonPassFromPassCount&quot;: 0,
+  &quot;fixedCount&quot;: 0,
+  &quot;regressionRate&quot;: null,
+  &quot;strictRegressionRate&quot;: null,
+  &quot;regressedTaskIds&quot;: [],
+  &quot;nonPassFromPassTaskIds&quot;: [],
+  &quot;fixedTaskIds&quot;: []
+}</pre></details></td></tr></tbody></table></div>
+</details>
+<details class="card raw-drawer"><summary>Dispersion Stats: baseline</summary>
+<div class="card-body"><div class="muted" style="margin:8px 0 4px">Scores</div><div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">n</th><th class="num">Missing</th><th class="num">Mean</th><th class="num">Median</th><th class="num">Min</th><th class="num">Max</th><th class="num">SD</th><th class="num">SE</th><th class="num">MAD</th><th class="num">IQR</th></tr></thead><tbody><tr><td class="mono">verdict.score</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="mono">evaluator:tbench-reward.score</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><div class="muted" style="margin:8px 0 4px">Resources</div><div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">n</th><th class="num">Missing</th><th class="num">Mean</th><th class="num">Median</th><th class="num">Min</th><th class="num">Max</th><th class="num">SD</th><th class="num">SE</th><th class="num">MAD</th><th class="num">IQR</th></tr></thead><tbody><tr><td class="mono">steps</td><td class="num">2</td><td class="num">0</td><td class="num">12</td><td class="num">12</td><td class="num">12</td><td class="num">12</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="mono">modelCalls</td><td class="num">2</td><td class="num">0</td><td class="num">12</td><td class="num">12</td><td class="num">12</td><td class="num">12</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="mono">toolCalls</td><td class="num">2</td><td class="num">0</td><td class="num">20</td><td class="num">20</td><td class="num">18</td><td class="num">22</td><td class="num">2.828</td><td class="num">2</td><td class="num">2.965</td><td class="num">2</td></tr><tr><td class="mono">toolErrors</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="mono">durationMs</td><td class="num">2</td><td class="num">0</td><td class="num">395885.5</td><td class="num">395885.5</td><td class="num">367707</td><td class="num">424064</td><td class="num">39850.42</td><td class="num">28178.5</td><td class="num">41777.44</td><td class="num">28178.5</td></tr><tr><td class="mono">usage.inputTokens</td><td class="num">2</td><td class="num">0</td><td class="num">8584</td><td class="num">8584</td><td class="num">8001</td><td class="num">9167</td><td class="num">824.49</td><td class="num">583</td><td class="num">864.36</td><td class="num">583</td></tr><tr><td class="mono">usage.cacheReadTokens</td><td class="num">2</td><td class="num">0</td><td class="num">412992</td><td class="num">412992</td><td class="num">239488</td><td class="num">586496</td><td class="num">245371.71</td><td class="num">173504</td><td class="num">257237.03</td><td class="num">173504</td></tr><tr><td class="mono">usage.cacheWriteTokens</td><td class="num">0</td><td class="num">2</td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td></tr><tr><td class="mono">usage.outputTokens</td><td class="num">2</td><td class="num">0</td><td class="num">43134</td><td class="num">43134</td><td class="num">21986</td><td class="num">64282</td><td class="num">29907.79</td><td class="num">21148</td><td class="num">31354.02</td><td class="num">21148</td></tr><tr><td class="mono">usage.reasoningTokens</td><td class="num">0</td><td class="num">2</td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td></tr></tbody></table></div></div>
+</details>
+<details class="card raw-drawer"><summary>Dispersion Stats: candidate-a-repro-first</summary>
+<div class="card-body"><div class="muted" style="margin:8px 0 4px">Scores</div><div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">n</th><th class="num">Missing</th><th class="num">Mean</th><th class="num">Median</th><th class="num">Min</th><th class="num">Max</th><th class="num">SD</th><th class="num">SE</th><th class="num">MAD</th><th class="num">IQR</th></tr></thead><tbody><tr><td class="mono">verdict.score</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="mono">evaluator:tbench-reward.score</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><div class="muted" style="margin:8px 0 4px">Resources</div><div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">n</th><th class="num">Missing</th><th class="num">Mean</th><th class="num">Median</th><th class="num">Min</th><th class="num">Max</th><th class="num">SD</th><th class="num">SE</th><th class="num">MAD</th><th class="num">IQR</th></tr></thead><tbody><tr><td class="mono">steps</td><td class="num">2</td><td class="num">0</td><td class="num">15</td><td class="num">15</td><td class="num">12</td><td class="num">18</td><td class="num">4.243</td><td class="num">3</td><td class="num">4.448</td><td class="num">3</td></tr><tr><td class="mono">modelCalls</td><td class="num">2</td><td class="num">0</td><td class="num">15</td><td class="num">15</td><td class="num">12</td><td class="num">18</td><td class="num">4.243</td><td class="num">3</td><td class="num">4.448</td><td class="num">3</td></tr><tr><td class="mono">toolCalls</td><td class="num">2</td><td class="num">0</td><td class="num">17.5</td><td class="num">17.5</td><td class="num">11</td><td class="num">24</td><td class="num">9.192</td><td class="num">6.5</td><td class="num">9.637</td><td class="num">6.5</td></tr><tr><td class="mono">toolErrors</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="mono">durationMs</td><td class="num">2</td><td class="num">0</td><td class="num">307155.5</td><td class="num">307155.5</td><td class="num">198406</td><td class="num">415905</td><td class="num">153795.02</td><td class="num">108749.5</td><td class="num">161232.01</td><td class="num">108749.5</td></tr><tr><td class="mono">usage.inputTokens</td><td class="num">2</td><td class="num">0</td><td class="num">14236</td><td class="num">14236</td><td class="num">12902</td><td class="num">15570</td><td class="num">1886.56</td><td class="num">1334</td><td class="num">1977.79</td><td class="num">1334</td></tr><tr><td class="mono">usage.cacheReadTokens</td><td class="num">2</td><td class="num">0</td><td class="num">597184</td><td class="num">597184</td><td class="num">227840</td><td class="num">966528</td><td class="num">522331.29</td><td class="num">369344</td><td class="num">547589.41</td><td class="num">369344</td></tr><tr><td class="mono">usage.cacheWriteTokens</td><td class="num">0</td><td class="num">2</td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td></tr><tr><td class="mono">usage.outputTokens</td><td class="num">2</td><td class="num">0</td><td class="num">44468.5</td><td class="num">44468.5</td><td class="num">20066</td><td class="num">68871</td><td class="num">34510.35</td><td class="num">24402.5</td><td class="num">36179.15</td><td class="num">24402.5</td></tr><tr><td class="mono">usage.reasoningTokens</td><td class="num">0</td><td class="num">2</td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td><td class="num"><span class="na">N/A</span></td></tr></tbody></table></div></div>
+</details>
+<details class="card raw-drawer">
+<summary style="display:flex;justify-content:space-between;align-items:center"><span>Raw JSON</span><button type="button" id="copy-raw-json" class="small-btn">Copy JSON</button></summary>
+<div class="card-body"><pre class="pre-box">{
+  &quot;schemaVersion&quot;: 1,
+  &quot;producer&quot;: &quot;dsh-agent-rsi/eval&quot;,
+  &quot;action&quot;: &quot;aggregate&quot;,
+  &quot;project&quot;: &quot;tbench-4.1-smoke-smoke&quot;,
+  &quot;baseline&quot;: &quot;baseline&quot;,
+  &quot;taskCount&quot;: 2,
+  &quot;taskPassRule&quot;: &quot;all&quot;,
+  &quot;verdict&quot;: {
+    &quot;status&quot;: &quot;pass&quot;,
+    &quot;score&quot;: null,
+    &quot;explain&quot;: &quot;1/1 treatment group(s) passed aggregate gates (candidate-a-repro-first).&quot;
+  },
+  &quot;groups&quot;: {
+    &quot;baseline&quot;: {
+      &quot;name&quot;: &quot;baseline&quot;,
+      &quot;taskCount&quot;: 2,
+      &quot;repeatCount&quot;: 2,
+      &quot;flakyTasks&quot;: 0,
+      &quot;binary&quot;: {
+        &quot;total&quot;: 2,
+        &quot;pass&quot;: 0,
+        &quot;fail&quot;: 2,
+        &quot;inconclusive&quot;: 0,
+        &quot;error&quot;: 0,
+        &quot;skipped&quot;: 0,
+        &quot;decisive&quot;: 2,
+        &quot;passRate&quot;: 0,
+        &quot;strictPassRate&quot;: 0,
+        &quot;passAll&quot;: false,
+        &quot;flaky&quot;: false,
+        &quot;wilson95&quot;: {
+          &quot;low&quot;: 0,
+          &quot;high&quot;: 0.6576197724933469
+        }
+      },
+      &quot;taskBinary&quot;: {
+        &quot;total&quot;: 2,
+        &quot;pass&quot;: 0,
+        &quot;fail&quot;: 2,
+        &quot;inconclusive&quot;: 0,
+        &quot;error&quot;: 0,
+        &quot;skipped&quot;: 0,
+        &quot;decisive&quot;: 2,
+        &quot;passRate&quot;: 0,
+        &quot;strictPassRate&quot;: 0,
+        &quot;passAll&quot;: false,
+        &quot;flaky&quot;: false,
+        &quot;wilson95&quot;: {
+          &quot;low&quot;: 0,
+          &quot;high&quot;: 0.6576197724933469
+        }
+      },
+      &quot;scores&quot;: {
+        &quot;verdict.score&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 0,
+          &quot;median&quot;: 0,
+          &quot;min&quot;: 0,
+          &quot;max&quot;: 0,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        },
+        &quot;evaluator:tbench-reward.score&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 0,
+          &quot;median&quot;: 0,
+          &quot;min&quot;: 0,
+          &quot;max&quot;: 0,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        }
+      },
+      &quot;resources&quot;: {
+        &quot;steps&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 12,
+          &quot;median&quot;: 12,
+          &quot;min&quot;: 12,
+          &quot;max&quot;: 12,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        },
+        &quot;modelCalls&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 12,
+          &quot;median&quot;: 12,
+          &quot;min&quot;: 12,
+          &quot;max&quot;: 12,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        },
+        &quot;toolCalls&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 20,
+          &quot;median&quot;: 20,
+          &quot;min&quot;: 18,
+          &quot;max&quot;: 22,
+          &quot;range&quot;: 4,
+          &quot;sd&quot;: 2.8284271247461903,
+          &quot;se&quot;: 2,
+          &quot;mad&quot;: 2.9652,
+          &quot;iqr&quot;: 2
+        },
+        &quot;toolErrors&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 0,
+          &quot;median&quot;: 0,
+          &quot;min&quot;: 0,
+          &quot;max&quot;: 0,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        },
+        &quot;durationMs&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 395885.5,
+          &quot;median&quot;: 395885.5,
+          &quot;min&quot;: 367707,
+          &quot;max&quot;: 424064,
+          &quot;range&quot;: 56357,
+          &quot;sd&quot;: 39850.416867330256,
+          &quot;se&quot;: 28178.499999999996,
+          &quot;mad&quot;: 41777.4441,
+          &quot;iqr&quot;: 28178.5
+        },
+        &quot;usage.inputTokens&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 8584,
+          &quot;median&quot;: 8584,
+          &quot;min&quot;: 8001,
+          &quot;max&quot;: 9167,
+          &quot;range&quot;: 1166,
+          &quot;sd&quot;: 824.4865068635144,
+          &quot;se&quot;: 582.9999999999999,
+          &quot;mad&quot;: 864.3557999999999,
+          &quot;iqr&quot;: 583
+        },
+        &quot;usage.cacheReadTokens&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 412992,
+          &quot;median&quot;: 412992,
+          &quot;min&quot;: 239488,
+          &quot;max&quot;: 586496,
+          &quot;range&quot;: 347008,
+          &quot;sd&quot;: 245371.70992598147,
+          &quot;se&quot;: 173503.99999999997,
+          &quot;mad&quot;: 257237.0304,
+          &quot;iqr&quot;: 173504
+        },
+        &quot;usage.cacheWriteTokens&quot;: {
+          &quot;n&quot;: 0,
+          &quot;missing&quot;: 2,
+          &quot;mean&quot;: null,
+          &quot;median&quot;: null,
+          &quot;min&quot;: null,
+          &quot;max&quot;: null,
+          &quot;range&quot;: null,
+          &quot;sd&quot;: null,
+          &quot;se&quot;: null,
+          &quot;mad&quot;: null,
+          &quot;iqr&quot;: null
+        },
+        &quot;usage.outputTokens&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 43134,
+          &quot;median&quot;: 43134,
+          &quot;min&quot;: 21986,
+          &quot;max&quot;: 64282,
+          &quot;range&quot;: 42296,
+          &quot;sd&quot;: 29907.788417066215,
+          &quot;se&quot;: 21148,
+          &quot;mad&quot;: 31354.0248,
+          &quot;iqr&quot;: 21148
+        },
+        &quot;usage.reasoningTokens&quot;: {
+          &quot;n&quot;: 0,
+          &quot;missing&quot;: 2,
+          &quot;mean&quot;: null,
+          &quot;median&quot;: null,
+          &quot;min&quot;: null,
+          &quot;max&quot;: null,
+          &quot;range&quot;: null,
+          &quot;sd&quot;: null,
+          &quot;se&quot;: null,
+          &quot;mad&quot;: null,
+          &quot;iqr&quot;: null
+        }
+      },
+      &quot;perTask&quot;: [
+        {
+          &quot;taskId&quot;: &quot;bun-sourcemap-leak&quot;,
+          &quot;repeatCount&quot;: 1,
+          &quot;binary&quot;: {
+            &quot;total&quot;: 1,
+            &quot;pass&quot;: 0,
+            &quot;fail&quot;: 1,
+            &quot;inconclusive&quot;: 0,
+            &quot;error&quot;: 0,
+            &quot;skipped&quot;: 0,
+            &quot;decisive&quot;: 1,
+            &quot;passRate&quot;: 0,
+            &quot;strictPassRate&quot;: 0,
+            &quot;passAll&quot;: false,
+            &quot;flaky&quot;: false,
+            &quot;wilson95&quot;: {
+              &quot;low&quot;: 0,
+              &quot;high&quot;: 0.7934506856227626
+            }
+          },
+          &quot;taskOutcome&quot;: &quot;fail&quot;,
+          &quot;failedEvaluators&quot;: [
+            &quot;tbench-reward&quot;
+          ],
+          &quot;runs&quot;: [
+            {
+              &quot;resultId&quot;: &quot;tb41-arm-9e41885a-ae7d-468e-851c-cd0364d013bf&quot;,
+              &quot;name&quot;: &quot;baseline&quot;,
+              &quot;repeat&quot;: 1,
+              &quot;status&quot;: &quot;fail&quot;,
+              &quot;score&quot;: 0,
+              &quot;failedEvaluators&quot;: [
+                &quot;tbench-reward&quot;
+              ]
+            }
+          ],
+          &quot;scores&quot;: {
+            &quot;verdict.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;evaluator:tbench-reward.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          },
+          &quot;resources&quot;: {
+            &quot;steps&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 12,
+              &quot;median&quot;: 12,
+              &quot;min&quot;: 12,
+              &quot;max&quot;: 12,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;modelCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 12,
+              &quot;median&quot;: 12,
+              &quot;min&quot;: 12,
+              &quot;max&quot;: 12,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 22,
+              &quot;median&quot;: 22,
+              &quot;min&quot;: 22,
+              &quot;max&quot;: 22,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolErrors&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;durationMs&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 367707,
+              &quot;median&quot;: 367707,
+              &quot;min&quot;: 367707,
+              &quot;max&quot;: 367707,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.inputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 8001,
+              &quot;median&quot;: 8001,
+              &quot;min&quot;: 8001,
+              &quot;max&quot;: 8001,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheReadTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 239488,
+              &quot;median&quot;: 239488,
+              &quot;min&quot;: 239488,
+              &quot;max&quot;: 239488,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheWriteTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.outputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 21986,
+              &quot;median&quot;: 21986,
+              &quot;min&quot;: 21986,
+              &quot;max&quot;: 21986,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.reasoningTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          }
+        },
+        {
+          &quot;taskId&quot;: &quot;session-window-debug&quot;,
+          &quot;repeatCount&quot;: 1,
+          &quot;binary&quot;: {
+            &quot;total&quot;: 1,
+            &quot;pass&quot;: 0,
+            &quot;fail&quot;: 1,
+            &quot;inconclusive&quot;: 0,
+            &quot;error&quot;: 0,
+            &quot;skipped&quot;: 0,
+            &quot;decisive&quot;: 1,
+            &quot;passRate&quot;: 0,
+            &quot;strictPassRate&quot;: 0,
+            &quot;passAll&quot;: false,
+            &quot;flaky&quot;: false,
+            &quot;wilson95&quot;: {
+              &quot;low&quot;: 0,
+              &quot;high&quot;: 0.7934506856227626
+            }
+          },
+          &quot;taskOutcome&quot;: &quot;fail&quot;,
+          &quot;failedEvaluators&quot;: [
+            &quot;tbench-reward&quot;
+          ],
+          &quot;runs&quot;: [
+            {
+              &quot;resultId&quot;: &quot;tb41-arm-84491987-c1a1-4e6c-93bd-e5745ba63c57&quot;,
+              &quot;name&quot;: &quot;baseline&quot;,
+              &quot;repeat&quot;: 1,
+              &quot;status&quot;: &quot;fail&quot;,
+              &quot;score&quot;: 0,
+              &quot;failedEvaluators&quot;: [
+                &quot;tbench-reward&quot;
+              ]
+            }
+          ],
+          &quot;scores&quot;: {
+            &quot;verdict.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;evaluator:tbench-reward.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          },
+          &quot;resources&quot;: {
+            &quot;steps&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 12,
+              &quot;median&quot;: 12,
+              &quot;min&quot;: 12,
+              &quot;max&quot;: 12,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;modelCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 12,
+              &quot;median&quot;: 12,
+              &quot;min&quot;: 12,
+              &quot;max&quot;: 12,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 18,
+              &quot;median&quot;: 18,
+              &quot;min&quot;: 18,
+              &quot;max&quot;: 18,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolErrors&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;durationMs&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 424064,
+              &quot;median&quot;: 424064,
+              &quot;min&quot;: 424064,
+              &quot;max&quot;: 424064,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.inputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 9167,
+              &quot;median&quot;: 9167,
+              &quot;min&quot;: 9167,
+              &quot;max&quot;: 9167,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheReadTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 586496,
+              &quot;median&quot;: 586496,
+              &quot;min&quot;: 586496,
+              &quot;max&quot;: 586496,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheWriteTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.outputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 64282,
+              &quot;median&quot;: 64282,
+              &quot;min&quot;: 64282,
+              &quot;max&quot;: 64282,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.reasoningTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          }
+        }
+      ]
+    },
+    &quot;candidate-a-repro-first&quot;: {
+      &quot;name&quot;: &quot;candidate-a-repro-first&quot;,
+      &quot;taskCount&quot;: 2,
+      &quot;repeatCount&quot;: 2,
+      &quot;flakyTasks&quot;: 0,
+      &quot;binary&quot;: {
+        &quot;total&quot;: 2,
+        &quot;pass&quot;: 0,
+        &quot;fail&quot;: 2,
+        &quot;inconclusive&quot;: 0,
+        &quot;error&quot;: 0,
+        &quot;skipped&quot;: 0,
+        &quot;decisive&quot;: 2,
+        &quot;passRate&quot;: 0,
+        &quot;strictPassRate&quot;: 0,
+        &quot;passAll&quot;: false,
+        &quot;flaky&quot;: false,
+        &quot;wilson95&quot;: {
+          &quot;low&quot;: 0,
+          &quot;high&quot;: 0.6576197724933469
+        }
+      },
+      &quot;taskBinary&quot;: {
+        &quot;total&quot;: 2,
+        &quot;pass&quot;: 0,
+        &quot;fail&quot;: 2,
+        &quot;inconclusive&quot;: 0,
+        &quot;error&quot;: 0,
+        &quot;skipped&quot;: 0,
+        &quot;decisive&quot;: 2,
+        &quot;passRate&quot;: 0,
+        &quot;strictPassRate&quot;: 0,
+        &quot;passAll&quot;: false,
+        &quot;flaky&quot;: false,
+        &quot;wilson95&quot;: {
+          &quot;low&quot;: 0,
+          &quot;high&quot;: 0.6576197724933469
+        }
+      },
+      &quot;scores&quot;: {
+        &quot;verdict.score&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 0,
+          &quot;median&quot;: 0,
+          &quot;min&quot;: 0,
+          &quot;max&quot;: 0,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        },
+        &quot;evaluator:tbench-reward.score&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 0,
+          &quot;median&quot;: 0,
+          &quot;min&quot;: 0,
+          &quot;max&quot;: 0,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        }
+      },
+      &quot;resources&quot;: {
+        &quot;steps&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 15,
+          &quot;median&quot;: 15,
+          &quot;min&quot;: 12,
+          &quot;max&quot;: 18,
+          &quot;range&quot;: 6,
+          &quot;sd&quot;: 4.242640687119285,
+          &quot;se&quot;: 2.9999999999999996,
+          &quot;mad&quot;: 4.4478,
+          &quot;iqr&quot;: 3
+        },
+        &quot;modelCalls&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 15,
+          &quot;median&quot;: 15,
+          &quot;min&quot;: 12,
+          &quot;max&quot;: 18,
+          &quot;range&quot;: 6,
+          &quot;sd&quot;: 4.242640687119285,
+          &quot;se&quot;: 2.9999999999999996,
+          &quot;mad&quot;: 4.4478,
+          &quot;iqr&quot;: 3
+        },
+        &quot;toolCalls&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 17.5,
+          &quot;median&quot;: 17.5,
+          &quot;min&quot;: 11,
+          &quot;max&quot;: 24,
+          &quot;range&quot;: 13,
+          &quot;sd&quot;: 9.192388155425117,
+          &quot;se&quot;: 6.499999999999999,
+          &quot;mad&quot;: 9.636899999999999,
+          &quot;iqr&quot;: 6.5
+        },
+        &quot;toolErrors&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 0,
+          &quot;median&quot;: 0,
+          &quot;min&quot;: 0,
+          &quot;max&quot;: 0,
+          &quot;range&quot;: 0,
+          &quot;sd&quot;: 0,
+          &quot;se&quot;: 0,
+          &quot;mad&quot;: 0,
+          &quot;iqr&quot;: 0
+        },
+        &quot;durationMs&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 307155.5,
+          &quot;median&quot;: 307155.5,
+          &quot;min&quot;: 198406,
+          &quot;max&quot;: 415905,
+          &quot;range&quot;: 217499,
+          &quot;sd&quot;: 153795.0178012929,
+          &quot;se&quot;: 108749.5,
+          &quot;mad&quot;: 161232.00869999998,
+          &quot;iqr&quot;: 108749.5
+        },
+        &quot;usage.inputTokens&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 14236,
+          &quot;median&quot;: 14236,
+          &quot;min&quot;: 12902,
+          &quot;max&quot;: 15570,
+          &quot;range&quot;: 2668,
+          &quot;sd&quot;: 1886.5608922057088,
+          &quot;se&quot;: 1334,
+          &quot;mad&quot;: 1977.7884,
+          &quot;iqr&quot;: 1334
+        },
+        &quot;usage.cacheReadTokens&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 597184,
+          &quot;median&quot;: 597184,
+          &quot;min&quot;: 227840,
+          &quot;max&quot;: 966528,
+          &quot;range&quot;: 738688,
+          &quot;sd&quot;: 522331.29398112843,
+          &quot;se&quot;: 369344,
+          &quot;mad&quot;: 547589.4144,
+          &quot;iqr&quot;: 369344
+        },
+        &quot;usage.cacheWriteTokens&quot;: {
+          &quot;n&quot;: 0,
+          &quot;missing&quot;: 2,
+          &quot;mean&quot;: null,
+          &quot;median&quot;: null,
+          &quot;min&quot;: null,
+          &quot;max&quot;: null,
+          &quot;range&quot;: null,
+          &quot;sd&quot;: null,
+          &quot;se&quot;: null,
+          &quot;mad&quot;: null,
+          &quot;iqr&quot;: null
+        },
+        &quot;usage.outputTokens&quot;: {
+          &quot;n&quot;: 2,
+          &quot;missing&quot;: 0,
+          &quot;mean&quot;: 44468.5,
+          &quot;median&quot;: 44468.5,
+          &quot;min&quot;: 20066,
+          &quot;max&quot;: 68871,
+          &quot;range&quot;: 48805,
+          &quot;sd&quot;: 34510.34645580945,
+          &quot;se&quot;: 24402.499999999996,
+          &quot;mad&quot;: 36179.146499999995,
+          &quot;iqr&quot;: 24402.5
+        },
+        &quot;usage.reasoningTokens&quot;: {
+          &quot;n&quot;: 0,
+          &quot;missing&quot;: 2,
+          &quot;mean&quot;: null,
+          &quot;median&quot;: null,
+          &quot;min&quot;: null,
+          &quot;max&quot;: null,
+          &quot;range&quot;: null,
+          &quot;sd&quot;: null,
+          &quot;se&quot;: null,
+          &quot;mad&quot;: null,
+          &quot;iqr&quot;: null
+        }
+      },
+      &quot;perTask&quot;: [
+        {
+          &quot;taskId&quot;: &quot;bun-sourcemap-leak&quot;,
+          &quot;repeatCount&quot;: 1,
+          &quot;binary&quot;: {
+            &quot;total&quot;: 1,
+            &quot;pass&quot;: 0,
+            &quot;fail&quot;: 1,
+            &quot;inconclusive&quot;: 0,
+            &quot;error&quot;: 0,
+            &quot;skipped&quot;: 0,
+            &quot;decisive&quot;: 1,
+            &quot;passRate&quot;: 0,
+            &quot;strictPassRate&quot;: 0,
+            &quot;passAll&quot;: false,
+            &quot;flaky&quot;: false,
+            &quot;wilson95&quot;: {
+              &quot;low&quot;: 0,
+              &quot;high&quot;: 0.7934506856227626
+            }
+          },
+          &quot;taskOutcome&quot;: &quot;fail&quot;,
+          &quot;failedEvaluators&quot;: [
+            &quot;tbench-reward&quot;
+          ],
+          &quot;runs&quot;: [
+            {
+              &quot;resultId&quot;: &quot;tb41-arm-78359de5-fed7-4c76-8907-a38b8e6702f7&quot;,
+              &quot;name&quot;: &quot;candidate-a-repro-first&quot;,
+              &quot;repeat&quot;: 1,
+              &quot;status&quot;: &quot;fail&quot;,
+              &quot;score&quot;: 0,
+              &quot;failedEvaluators&quot;: [
+                &quot;tbench-reward&quot;
+              ]
+            }
+          ],
+          &quot;scores&quot;: {
+            &quot;verdict.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;evaluator:tbench-reward.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          },
+          &quot;resources&quot;: {
+            &quot;steps&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 12,
+              &quot;median&quot;: 12,
+              &quot;min&quot;: 12,
+              &quot;max&quot;: 12,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;modelCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 12,
+              &quot;median&quot;: 12,
+              &quot;min&quot;: 12,
+              &quot;max&quot;: 12,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 11,
+              &quot;median&quot;: 11,
+              &quot;min&quot;: 11,
+              &quot;max&quot;: 11,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolErrors&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;durationMs&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 198406,
+              &quot;median&quot;: 198406,
+              &quot;min&quot;: 198406,
+              &quot;max&quot;: 198406,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.inputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 12902,
+              &quot;median&quot;: 12902,
+              &quot;min&quot;: 12902,
+              &quot;max&quot;: 12902,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheReadTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 227840,
+              &quot;median&quot;: 227840,
+              &quot;min&quot;: 227840,
+              &quot;max&quot;: 227840,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheWriteTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.outputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 20066,
+              &quot;median&quot;: 20066,
+              &quot;min&quot;: 20066,
+              &quot;max&quot;: 20066,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.reasoningTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          }
+        },
+        {
+          &quot;taskId&quot;: &quot;session-window-debug&quot;,
+          &quot;repeatCount&quot;: 1,
+          &quot;binary&quot;: {
+            &quot;total&quot;: 1,
+            &quot;pass&quot;: 0,
+            &quot;fail&quot;: 1,
+            &quot;inconclusive&quot;: 0,
+            &quot;error&quot;: 0,
+            &quot;skipped&quot;: 0,
+            &quot;decisive&quot;: 1,
+            &quot;passRate&quot;: 0,
+            &quot;strictPassRate&quot;: 0,
+            &quot;passAll&quot;: false,
+            &quot;flaky&quot;: false,
+            &quot;wilson95&quot;: {
+              &quot;low&quot;: 0,
+              &quot;high&quot;: 0.7934506856227626
+            }
+          },
+          &quot;taskOutcome&quot;: &quot;fail&quot;,
+          &quot;failedEvaluators&quot;: [
+            &quot;tbench-reward&quot;
+          ],
+          &quot;runs&quot;: [
+            {
+              &quot;resultId&quot;: &quot;tb41-arm-0d7391a3-a414-4b93-8739-317522c9b080&quot;,
+              &quot;name&quot;: &quot;candidate-a-repro-first&quot;,
+              &quot;repeat&quot;: 1,
+              &quot;status&quot;: &quot;fail&quot;,
+              &quot;score&quot;: 0,
+              &quot;failedEvaluators&quot;: [
+                &quot;tbench-reward&quot;
+              ]
+            }
+          ],
+          &quot;scores&quot;: {
+            &quot;verdict.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;evaluator:tbench-reward.score&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          },
+          &quot;resources&quot;: {
+            &quot;steps&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 18,
+              &quot;median&quot;: 18,
+              &quot;min&quot;: 18,
+              &quot;max&quot;: 18,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;modelCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 18,
+              &quot;median&quot;: 18,
+              &quot;min&quot;: 18,
+              &quot;max&quot;: 18,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolCalls&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 24,
+              &quot;median&quot;: 24,
+              &quot;min&quot;: 24,
+              &quot;max&quot;: 24,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;toolErrors&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 0,
+              &quot;median&quot;: 0,
+              &quot;min&quot;: 0,
+              &quot;max&quot;: 0,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;durationMs&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 415905,
+              &quot;median&quot;: 415905,
+              &quot;min&quot;: 415905,
+              &quot;max&quot;: 415905,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.inputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 15570,
+              &quot;median&quot;: 15570,
+              &quot;min&quot;: 15570,
+              &quot;max&quot;: 15570,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheReadTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 966528,
+              &quot;median&quot;: 966528,
+              &quot;min&quot;: 966528,
+              &quot;max&quot;: 966528,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.cacheWriteTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.outputTokens&quot;: {
+              &quot;n&quot;: 1,
+              &quot;missing&quot;: 0,
+              &quot;mean&quot;: 68871,
+              &quot;median&quot;: 68871,
+              &quot;min&quot;: 68871,
+              &quot;max&quot;: 68871,
+              &quot;range&quot;: 0,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            },
+            &quot;usage.reasoningTokens&quot;: {
+              &quot;n&quot;: 0,
+              &quot;missing&quot;: 1,
+              &quot;mean&quot;: null,
+              &quot;median&quot;: null,
+              &quot;min&quot;: null,
+              &quot;max&quot;: null,
+              &quot;range&quot;: null,
+              &quot;sd&quot;: null,
+              &quot;se&quot;: null,
+              &quot;mad&quot;: null,
+              &quot;iqr&quot;: null
+            }
+          }
+        }
+      ]
+    }
+  },
+  &quot;comparisons&quot;: [
+    {
+      &quot;name&quot;: &quot;candidate-a-repro-first&quot;,
+      &quot;verdict&quot;: {
+        &quot;status&quot;: &quot;pass&quot;,
+        &quot;score&quot;: null,
+        &quot;explain&quot;: &quot;All 1 required gate passed.&quot;
+      },
+      &quot;mcnemar&quot;: {
+        &quot;pairedTasks&quot;: 2,
+        &quot;excludedTasks&quot;: 0,
+        &quot;unpairedBaselineTasks&quot;: 0,
+        &quot;unpairedTreatmentTasks&quot;: 0,
+        &quot;bothPass&quot;: 0,
+        &quot;bothFail&quot;: 2,
+        &quot;b&quot;: 0,
+        &quot;c&quot;: 0,
+        &quot;discordant&quot;: 0,
+        &quot;pValue&quot;: 1,
+        &quot;alpha&quot;: 0.05,
+        &quot;minDiscordantForAlpha&quot;: 5,
+        &quot;underpowered&quot;: true,
+        &quot;significant&quot;: false,
+        &quot;status&quot;: &quot;inconclusive&quot;
+      },
+      &quot;regression&quot;: {
+        &quot;pairedTasks&quot;: 2,
+        &quot;excludedTasks&quot;: 0,
+        &quot;unpairedBaselineTasks&quot;: 0,
+        &quot;unpairedTreatmentTasks&quot;: 0,
+        &quot;completePairs&quot;: true,
+        &quot;baselinePassCount&quot;: 0,
+        &quot;strictBaselinePassCount&quot;: 0,
+        &quot;regressedCount&quot;: 0,
+        &quot;nonPassFromPassCount&quot;: 0,
+        &quot;fixedCount&quot;: 0,
+        &quot;regressionRate&quot;: null,
+        &quot;strictRegressionRate&quot;: null,
+        &quot;regressedTaskIds&quot;: [],
+        &quot;nonPassFromPassTaskIds&quot;: [],
+        &quot;fixedTaskIds&quot;: []
+      },
+      &quot;gates&quot;: [
+        {
+          &quot;id&quot;: &quot;mcnemar&quot;,
+          &quot;type&quot;: &quot;mcnemar&quot;,
+          &quot;required&quot;: false,
+          &quot;verdict&quot;: {
+            &quot;status&quot;: &quot;inconclusive&quot;,
+            &quot;score&quot;: null,
+            &quot;explain&quot;: &quot;One-sided McNemar underpowered (b=0, c=0, discordant=0 &lt; 5 needed for alpha=0.05, p=1.0000).&quot;
+          },
+          &quot;evidence&quot;: {
+            &quot;pairedTasks&quot;: 2,
+            &quot;excludedTasks&quot;: 0,
+            &quot;unpairedBaselineTasks&quot;: 0,
+            &quot;unpairedTreatmentTasks&quot;: 0,
+            &quot;bothPass&quot;: 0,
+            &quot;bothFail&quot;: 2,
+            &quot;b&quot;: 0,
+            &quot;c&quot;: 0,
+            &quot;discordant&quot;: 0,
+            &quot;pValue&quot;: 1,
+            &quot;alpha&quot;: 0.05,
+            &quot;minDiscordantForAlpha&quot;: 5,
+            &quot;underpowered&quot;: true,
+            &quot;significant&quot;: false,
+            &quot;status&quot;: &quot;inconclusive&quot;
+          }
+        },
+        {
+          &quot;id&quot;: &quot;regression_gate&quot;,
+          &quot;type&quot;: &quot;regression_gate&quot;,
+          &quot;required&quot;: true,
+          &quot;verdict&quot;: {
+            &quot;status&quot;: &quot;pass&quot;,
+            &quot;score&quot;: null,
+            &quot;explain&quot;: &quot;Regression gate passed (regressed=0/0, strict=0/0).&quot;
+          },
+          &quot;evidence&quot;: {
+            &quot;pairedTasks&quot;: 2,
+            &quot;excludedTasks&quot;: 0,
+            &quot;unpairedBaselineTasks&quot;: 0,
+            &quot;unpairedTreatmentTasks&quot;: 0,
+            &quot;completePairs&quot;: true,
+            &quot;baselinePassCount&quot;: 0,
+            &quot;strictBaselinePassCount&quot;: 0,
+            &quot;regressedCount&quot;: 0,
+            &quot;nonPassFromPassCount&quot;: 0,
+            &quot;fixedCount&quot;: 0,
+            &quot;regressionRate&quot;: null,
+            &quot;strictRegressionRate&quot;: null,
+            &quot;regressedTaskIds&quot;: [],
+            &quot;nonPassFromPassTaskIds&quot;: [],
+            &quot;fixedTaskIds&quot;: []
+          }
+        }
+      ]
+    }
+  ],
+  &quot;provenance&quot;: {
+    &quot;configHash&quot;: &quot;68401ce3723063301f33a13c70cb29b17e7b5800bf608dc1422e61c0b601cdf1&quot;,
+    &quot;configPath&quot;: null,
+    &quot;durationMs&quot;: 5
+  }
+}</pre></div>
+</details>
+</main>
+<script type="application/json" id="dsh-reader-data">{"kind":"eval-aggregate","raw":{"schemaVersion":1,"producer":"dsh-agent-rsi/eval","action":"aggregate","project":"tbench-4.1-smoke-smoke","baseline":"baseline","taskCount":2,"taskPassRule":"all","verdict":{"status":"pass","score":null,"explain":"1/1 treatment group(s) passed aggregate gates (candidate-a-repro-first)."},"groups":{"baseline":{"name":"baseline","taskCount":2,"repeatCount":2,"flakyTasks":0,"binary":{"total":2,"pass":0,"fail":2,"inconclusive":0,"error":0,"skipped":0,"decisive":2,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.6576197724933469}},"taskBinary":{"total":2,"pass":0,"fail":2,"inconclusive":0,"error":0,"skipped":0,"decisive":2,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.6576197724933469}},"scores":{"verdict.score":{"n":2,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":0,"se":0,"mad":0,"iqr":0},"evaluator:tbench-reward.score":{"n":2,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":0,"se":0,"mad":0,"iqr":0}},"resources":{"steps":{"n":2,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":0,"se":0,"mad":0,"iqr":0},"modelCalls":{"n":2,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":0,"se":0,"mad":0,"iqr":0},"toolCalls":{"n":2,"missing":0,"mean":20,"median":20,"min":18,"max":22,"range":4,"sd":2.8284271247461903,"se":2,"mad":2.9652,"iqr":2},"toolErrors":{"n":2,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":0,"se":0,"mad":0,"iqr":0},"durationMs":{"n":2,"missing":0,"mean":395885.5,"median":395885.5,"min":367707,"max":424064,"range":56357,"sd":39850.416867330256,"se":28178.499999999996,"mad":41777.4441,"iqr":28178.5},"usage.inputTokens":{"n":2,"missing":0,"mean":8584,"median":8584,"min":8001,"max":9167,"range":1166,"sd":824.4865068635144,"se":582.9999999999999,"mad":864.3557999999999,"iqr":583},"usage.cacheReadTokens":{"n":2,"missing":0,"mean":412992,"median":412992,"min":239488,"max":586496,"range":347008,"sd":245371.70992598147,"se":173503.99999999997,"mad":257237.0304,"iqr":173504},"usage.cacheWriteTokens":{"n":0,"missing":2,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null},"usage.outputTokens":{"n":2,"missing":0,"mean":43134,"median":43134,"min":21986,"max":64282,"range":42296,"sd":29907.788417066215,"se":21148,"mad":31354.0248,"iqr":21148},"usage.reasoningTokens":{"n":0,"missing":2,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null}},"perTask":[{"taskId":"bun-sourcemap-leak","repeatCount":1,"binary":{"total":1,"pass":0,"fail":1,"inconclusive":0,"error":0,"skipped":0,"decisive":1,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.7934506856227626}},"taskOutcome":"fail","failedEvaluators":["tbench-reward"],"runs":[{"resultId":"tb41-arm-9e41885a-ae7d-468e-851c-cd0364d013bf","name":"baseline","repeat":1,"status":"fail","score":0,"failedEvaluators":["tbench-reward"]}],"scores":{"verdict.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"evaluator:tbench-reward.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null}},"resources":{"steps":{"n":1,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"modelCalls":{"n":1,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolCalls":{"n":1,"missing":0,"mean":22,"median":22,"min":22,"max":22,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolErrors":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"durationMs":{"n":1,"missing":0,"mean":367707,"median":367707,"min":367707,"max":367707,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.inputTokens":{"n":1,"missing":0,"mean":8001,"median":8001,"min":8001,"max":8001,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheReadTokens":{"n":1,"missing":0,"mean":239488,"median":239488,"min":239488,"max":239488,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheWriteTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null},"usage.outputTokens":{"n":1,"missing":0,"mean":21986,"median":21986,"min":21986,"max":21986,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.reasoningTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null}}},{"taskId":"session-window-debug","repeatCount":1,"binary":{"total":1,"pass":0,"fail":1,"inconclusive":0,"error":0,"skipped":0,"decisive":1,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.7934506856227626}},"taskOutcome":"fail","failedEvaluators":["tbench-reward"],"runs":[{"resultId":"tb41-arm-84491987-c1a1-4e6c-93bd-e5745ba63c57","name":"baseline","repeat":1,"status":"fail","score":0,"failedEvaluators":["tbench-reward"]}],"scores":{"verdict.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"evaluator:tbench-reward.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null}},"resources":{"steps":{"n":1,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"modelCalls":{"n":1,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolCalls":{"n":1,"missing":0,"mean":18,"median":18,"min":18,"max":18,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolErrors":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"durationMs":{"n":1,"missing":0,"mean":424064,"median":424064,"min":424064,"max":424064,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.inputTokens":{"n":1,"missing":0,"mean":9167,"median":9167,"min":9167,"max":9167,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheReadTokens":{"n":1,"missing":0,"mean":586496,"median":586496,"min":586496,"max":586496,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheWriteTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null},"usage.outputTokens":{"n":1,"missing":0,"mean":64282,"median":64282,"min":64282,"max":64282,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.reasoningTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null}}}]},"candidate-a-repro-first":{"name":"candidate-a-repro-first","taskCount":2,"repeatCount":2,"flakyTasks":0,"binary":{"total":2,"pass":0,"fail":2,"inconclusive":0,"error":0,"skipped":0,"decisive":2,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.6576197724933469}},"taskBinary":{"total":2,"pass":0,"fail":2,"inconclusive":0,"error":0,"skipped":0,"decisive":2,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.6576197724933469}},"scores":{"verdict.score":{"n":2,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":0,"se":0,"mad":0,"iqr":0},"evaluator:tbench-reward.score":{"n":2,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":0,"se":0,"mad":0,"iqr":0}},"resources":{"steps":{"n":2,"missing":0,"mean":15,"median":15,"min":12,"max":18,"range":6,"sd":4.242640687119285,"se":2.9999999999999996,"mad":4.4478,"iqr":3},"modelCalls":{"n":2,"missing":0,"mean":15,"median":15,"min":12,"max":18,"range":6,"sd":4.242640687119285,"se":2.9999999999999996,"mad":4.4478,"iqr":3},"toolCalls":{"n":2,"missing":0,"mean":17.5,"median":17.5,"min":11,"max":24,"range":13,"sd":9.192388155425117,"se":6.499999999999999,"mad":9.636899999999999,"iqr":6.5},"toolErrors":{"n":2,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":0,"se":0,"mad":0,"iqr":0},"durationMs":{"n":2,"missing":0,"mean":307155.5,"median":307155.5,"min":198406,"max":415905,"range":217499,"sd":153795.0178012929,"se":108749.5,"mad":161232.00869999998,"iqr":108749.5},"usage.inputTokens":{"n":2,"missing":0,"mean":14236,"median":14236,"min":12902,"max":15570,"range":2668,"sd":1886.5608922057088,"se":1334,"mad":1977.7884,"iqr":1334},"usage.cacheReadTokens":{"n":2,"missing":0,"mean":597184,"median":597184,"min":227840,"max":966528,"range":738688,"sd":522331.29398112843,"se":369344,"mad":547589.4144,"iqr":369344},"usage.cacheWriteTokens":{"n":0,"missing":2,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null},"usage.outputTokens":{"n":2,"missing":0,"mean":44468.5,"median":44468.5,"min":20066,"max":68871,"range":48805,"sd":34510.34645580945,"se":24402.499999999996,"mad":36179.146499999995,"iqr":24402.5},"usage.reasoningTokens":{"n":0,"missing":2,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null}},"perTask":[{"taskId":"bun-sourcemap-leak","repeatCount":1,"binary":{"total":1,"pass":0,"fail":1,"inconclusive":0,"error":0,"skipped":0,"decisive":1,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.7934506856227626}},"taskOutcome":"fail","failedEvaluators":["tbench-reward"],"runs":[{"resultId":"tb41-arm-78359de5-fed7-4c76-8907-a38b8e6702f7","name":"candidate-a-repro-first","repeat":1,"status":"fail","score":0,"failedEvaluators":["tbench-reward"]}],"scores":{"verdict.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"evaluator:tbench-reward.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null}},"resources":{"steps":{"n":1,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"modelCalls":{"n":1,"missing":0,"mean":12,"median":12,"min":12,"max":12,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolCalls":{"n":1,"missing":0,"mean":11,"median":11,"min":11,"max":11,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolErrors":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"durationMs":{"n":1,"missing":0,"mean":198406,"median":198406,"min":198406,"max":198406,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.inputTokens":{"n":1,"missing":0,"mean":12902,"median":12902,"min":12902,"max":12902,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheReadTokens":{"n":1,"missing":0,"mean":227840,"median":227840,"min":227840,"max":227840,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheWriteTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null},"usage.outputTokens":{"n":1,"missing":0,"mean":20066,"median":20066,"min":20066,"max":20066,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.reasoningTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null}}},{"taskId":"session-window-debug","repeatCount":1,"binary":{"total":1,"pass":0,"fail":1,"inconclusive":0,"error":0,"skipped":0,"decisive":1,"passRate":0,"strictPassRate":0,"passAll":false,"flaky":false,"wilson95":{"low":0,"high":0.7934506856227626}},"taskOutcome":"fail","failedEvaluators":["tbench-reward"],"runs":[{"resultId":"tb41-arm-0d7391a3-a414-4b93-8739-317522c9b080","name":"candidate-a-repro-first","repeat":1,"status":"fail","score":0,"failedEvaluators":["tbench-reward"]}],"scores":{"verdict.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"evaluator:tbench-reward.score":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null}},"resources":{"steps":{"n":1,"missing":0,"mean":18,"median":18,"min":18,"max":18,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"modelCalls":{"n":1,"missing":0,"mean":18,"median":18,"min":18,"max":18,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolCalls":{"n":1,"missing":0,"mean":24,"median":24,"min":24,"max":24,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"toolErrors":{"n":1,"missing":0,"mean":0,"median":0,"min":0,"max":0,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"durationMs":{"n":1,"missing":0,"mean":415905,"median":415905,"min":415905,"max":415905,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.inputTokens":{"n":1,"missing":0,"mean":15570,"median":15570,"min":15570,"max":15570,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheReadTokens":{"n":1,"missing":0,"mean":966528,"median":966528,"min":966528,"max":966528,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.cacheWriteTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null},"usage.outputTokens":{"n":1,"missing":0,"mean":68871,"median":68871,"min":68871,"max":68871,"range":0,"sd":null,"se":null,"mad":null,"iqr":null},"usage.reasoningTokens":{"n":0,"missing":1,"mean":null,"median":null,"min":null,"max":null,"range":null,"sd":null,"se":null,"mad":null,"iqr":null}}}]}},"comparisons":[{"name":"candidate-a-repro-first","verdict":{"status":"pass","score":null,"explain":"All 1 required gate passed."},"mcnemar":{"pairedTasks":2,"excludedTasks":0,"unpairedBaselineTasks":0,"unpairedTreatmentTasks":0,"bothPass":0,"bothFail":2,"b":0,"c":0,"discordant":0,"pValue":1,"alpha":0.05,"minDiscordantForAlpha":5,"underpowered":true,"significant":false,"status":"inconclusive"},"regression":{"pairedTasks":2,"excludedTasks":0,"unpairedBaselineTasks":0,"unpairedTreatmentTasks":0,"completePairs":true,"baselinePassCount":0,"strictBaselinePassCount":0,"regressedCount":0,"nonPassFromPassCount":0,"fixedCount":0,"regressionRate":null,"strictRegressionRate":null,"regressedTaskIds":[],"nonPassFromPassTaskIds":[],"fixedTaskIds":[]},"gates":[{"id":"mcnemar","type":"mcnemar","required":false,"verdict":{"status":"inconclusive","score":null,"explain":"One-sided McNemar underpowered (b=0, c=0, discordant=0 \u003c 5 needed for alpha=0.05, p=1.0000)."},"evidence":{"pairedTasks":2,"excludedTasks":0,"unpairedBaselineTasks":0,"unpairedTreatmentTasks":0,"bothPass":0,"bothFail":2,"b":0,"c":0,"discordant":0,"pValue":1,"alpha":0.05,"minDiscordantForAlpha":5,"underpowered":true,"significant":false,"status":"inconclusive"}},{"id":"regression_gate","type":"regression_gate","required":true,"verdict":{"status":"pass","score":null,"explain":"Regression gate passed (regressed=0/0, strict=0/0)."},"evidence":{"pairedTasks":2,"excludedTasks":0,"unpairedBaselineTasks":0,"unpairedTreatmentTasks":0,"completePairs":true,"baselinePassCount":0,"strictBaselinePassCount":0,"regressedCount":0,"nonPassFromPassCount":0,"fixedCount":0,"regressionRate":null,"strictRegressionRate":null,"regressedTaskIds":[],"nonPassFromPassTaskIds":[],"fixedTaskIds":[]}}]}],"provenance":{"configHash":"68401ce3723063301f33a13c70cb29b17e7b5800bf608dc1422e61c0b601cdf1","configPath":null,"durationMs":5}}}</script>
+<script>
+(function () {
+  var dataEl = document.getElementById('dsh-reader-data');
+  if (!dataEl) return;
+  var payload;
+  try { payload = JSON.parse(dataEl.textContent || '{}'); } catch (e) { return; }
+
+  var root = document.documentElement;
+  function copyText(text, btn) {
+    var orig = btn ? btn.textContent : '';
+    function done(ok) {
+      if (!btn) return;
+      btn.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(function () { btn.textContent = orig; }, 1200);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { fallbackCopy(text, done); });
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+  function fallbackCopy(text, cb) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      cb(ok);
+    } catch (e) {
+      cb(false);
+    }
+  }
+
+  var themeBtn = document.getElementById('toggle-theme');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      var cur = root.getAttribute('data-theme');
+      if (!cur) {
+        var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        cur = dark ? 'dark' : 'light';
+      }
+      var next = cur === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      themeBtn.textContent = next === 'dark' ? 'Light theme' : 'Dark theme';
+    });
+  }
+
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-copy-text], [data-copy-bash], [data-copy-ps]') : null;
+    if (btn) {
+      ev.preventDefault();
+      var shellSel = document.getElementById('cmd-shell');
+      var shellMode = shellSel ? shellSel.value : 'bash';
+      var text = '';
+      if (shellMode === 'ps' && btn.hasAttribute('data-copy-ps')) {
+        text = btn.getAttribute('data-copy-ps') || '';
+      } else if (btn.hasAttribute('data-copy-bash')) {
+        text = btn.getAttribute('data-copy-bash') || '';
+      } else {
+        text = btn.getAttribute('data-copy-text') || '';
+      }
+      copyText(text, btn);
+    }
+  });
+
+  var copyRawBtn = document.getElementById('copy-raw-json');
+  if (copyRawBtn) {
+    copyRawBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      copyText(JSON.stringify(payload.raw, null, 2), copyRawBtn);
+    });
+  }
+
+  // Compare view interactive controls.
+  if (payload.kind === 'compare') {
+    var arms = payload.arms || [];
+    var leftSel = document.getElementById('cmp-left-select');
+    var rightSel = document.getElementById('cmp-right-select');
+    var modePlain = document.getElementById('cmp-mode-plain');
+    var modeDiff = document.getElementById('cmp-mode-diff');
+    var textContainer = document.getElementById('cmp-text-container');
+    var sameBadge = document.getElementById('cmp-same-badge');
+    var textMode = 'plain';
+
+    function makeEl(tag, cls, text) {
+      var el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text !== undefined && text !== null) el.textContent = String(text);
+      return el;
+    }
+
+    function splitLines(s) {
+      return s ? String(s).replace(/\r\n/g, '\n').split('\n') : [];
+    }
+
+    function computeDiff(aText, bText) {
+      var a = splitLines(aText);
+      var b = splitLines(bText);
+      if (a.length * b.length > 250000) {
+        var rows = [];
+        var max = Math.max(a.length, b.length);
+        for (var k = 0; k < max; k++) {
+          var ha = k < a.length, hb = k < b.length;
+          if (ha && hb && a[k] === b[k]) rows.push({ kind: 'ctx', ll: k + 1, rl: k + 1, lt: a[k], rt: b[k] });
+          else rows.push({ kind: ha && hb ? 'chg' : ha ? 'del' : 'add', ll: ha ? k + 1 : '', rl: hb ? k + 1 : '', lt: ha ? a[k] : '', rt: hb ? b[k] : '' });
+        }
+        return { truncated: true, rows: rows };
+      }
+      var m = a.length, n = b.length, cols = n + 1;
+      var dp = new Uint32Array((m + 1) * cols);
+      for (var i = m - 1; i >= 0; i--) {
+        for (var j = n - 1; j >= 0; j--) {
+          if (a[i] === b[j]) dp[i * cols + j] = dp[(i + 1) * cols + j + 1] + 1;
+          else dp[i * cols + j] = dp[(i + 1) * cols + j] >= dp[i * cols + j + 1] ? dp[(i + 1) * cols + j] : dp[i * cols + j + 1];
+        }
+      }
+      var out = [];
+      var x = 0, y = 0;
+      while (x < m && y < n) {
+        if (a[x] === b[y]) { out.push({ kind: 'ctx', ll: x + 1, rl: y + 1, lt: a[x], rt: b[y] }); x++; y++; }
+        else if (dp[(x + 1) * cols + y] >= dp[x * cols + y + 1]) { out.push({ kind: 'del', ll: x + 1, rl: '', lt: a[x], rt: '' }); x++; }
+        else { out.push({ kind: 'add', ll: '', rl: y + 1, lt: '', rt: b[y] }); y++; }
+      }
+      while (x < m) { out.push({ kind: 'del', ll: x + 1, rl: '', lt: a[x], rt: '' }); x++; }
+      while (y < n) { out.push({ kind: 'add', ll: '', rl: y + 1, lt: '', rt: b[y] }); y++; }
+      return { truncated: false, rows: out };
+    }
+
+    function renderTextCompare() {
+      if (!leftSel || !rightSel || !textContainer) return;
+      var lArm = arms[Number(leftSel.value)] || arms[0];
+      var rArm = arms[Number(rightSel.value)] || arms[1] || arms[0];
+      if (!lArm || !rArm) return;
+      var same = (lArm.finalText || '') === (rArm.finalText || '');
+      if (sameBadge) {
+        sameBadge.textContent = same ? 'sameFinalText: yes' : 'sameFinalText: no';
+        sameBadge.className = 'badge ' + (same ? 'ok' : 'warn');
+      }
+      textContainer.textContent = '';
+      if (textMode === 'plain') {
+        var grid = makeEl('div', 'split-grid');
+        var lc = makeEl('div');
+        lc.appendChild(makeEl('div', 'muted', lArm.name));
+        lc.appendChild(makeEl('pre', 'pre-box', lArm.finalText || '(empty)'));
+        var rc = makeEl('div');
+        rc.appendChild(makeEl('div', 'muted', rArm.name));
+        rc.appendChild(makeEl('pre', 'pre-box', rArm.finalText || '(empty)'));
+        grid.appendChild(lc);
+        grid.appendChild(rc);
+        textContainer.appendChild(grid);
+      } else {
+        var res = computeDiff(lArm.finalText || '', rArm.finalText || '');
+        if (res.truncated) {
+          textContainer.appendChild(makeEl('div', 'banner warn', 'Text too large for full LCS diff; showing line-index alignment.'));
+        }
+        var box = makeEl('div', 'line-diff-grid');
+        for (var r = 0; r < res.rows.length; r++) {
+          var row = res.rows[r];
+          var el = makeEl('div', 'line-diff-row');
+          el.appendChild(makeEl('div', 'line-diff-cell ln', row.ll));
+          el.appendChild(makeEl('div', 'line-diff-cell ' + (row.kind === 'del' ? 'del' : row.kind === 'chg' ? 'chg-l' : ''), row.lt));
+          el.appendChild(makeEl('div', 'line-diff-cell ln', row.rl));
+          el.appendChild(makeEl('div', 'line-diff-cell ' + (row.kind === 'add' ? 'add' : row.kind === 'chg' ? 'chg-r' : ''), row.rt));
+          box.appendChild(el);
+        }
+        if (!res.rows.length) box.appendChild(makeEl('div', 'card-body muted', '(both empty)'));
+        textContainer.appendChild(box);
+      }
+    }
+
+    if (leftSel) leftSel.addEventListener('change', renderTextCompare);
+    if (rightSel) rightSel.addEventListener('change', renderTextCompare);
+    if (modePlain && modeDiff) {
+      modePlain.addEventListener('click', function () {
+        textMode = 'plain';
+        modePlain.classList.add('active');
+        modeDiff.classList.remove('active');
+        renderTextCompare();
+      });
+      modeDiff.addEventListener('click', function () {
+        textMode = 'diff';
+        modeDiff.classList.add('active');
+        modePlain.classList.remove('active');
+        renderTextCompare();
+      });
+    }
+    renderTextCompare();
+
+    // Diff tabs
+    var tabButtons = Array.prototype.slice.call(document.querySelectorAll('[data-diff-tab]'));
+    var tabPanels = Array.prototype.slice.call(document.querySelectorAll('[data-diff-panel]'));
+    tabButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var target = btn.getAttribute('data-diff-tab');
+        tabButtons.forEach(function (b) { b.classList.toggle('active', b === btn); });
+        tabPanels.forEach(function (p) { p.classList.toggle('hidden', p.getAttribute('data-diff-panel') !== target); });
+      });
+    });
+  }
+
+  // Inspect / replay timeline filters.
+  if (payload.kind === 'inspect' || payload.kind === 'replay') {
+    var fSnap = document.getElementById('flt-snap');
+    var fTool = document.getElementById('flt-tool');
+    var fErr = document.getElementById('flt-err');
+    var fSearch = document.getElementById('flt-search');
+    var btnExpand = document.getElementById('btn-expand-all');
+    var btnCollapse = document.getElementById('btn-collapse-all');
+    var fStatus = document.getElementById('flt-status');
+
+    function applyFilters() {
+      var onlySnap = fSnap && fSnap.checked;
+      var onlyTool = fTool && fTool.checked;
+      var onlyErr = fErr && fErr.checked;
+      var q = fSearch ? fSearch.value.trim().toLowerCase() : '';
+      var visible = 0;
+      var total = 0;
+      document.querySelectorAll('.event-row').forEach(function (row) {
+        total++;
+        var isSnap = row.getAttribute('data-snap') === '1';
+        var isTool = row.getAttribute('data-tool') === '1';
+        var isErr = row.getAttribute('data-err') === '1';
+        var hay = (row.getAttribute('data-search') || '').toLowerCase();
+        var show = (!onlySnap || isSnap) && (!onlyTool || isTool) && (!onlyErr || isErr) && (!q || hay.indexOf(q) !== -1);
+        row.classList.toggle('hidden', !show);
+        if (show) visible++;
+      });
+      document.querySelectorAll('.step-block').forEach(function (step) {
+        var hasVisible = step.querySelector('.event-row:not(.hidden)') !== null;
+        step.classList.toggle('hidden', !hasVisible);
+      });
+      document.querySelectorAll('.turn-block').forEach(function (turn) {
+        var hasVisible = turn.querySelector('.step-block:not(.hidden)') !== null;
+        turn.classList.toggle('hidden', !hasVisible);
+      });
+      if (fStatus) fStatus.textContent = 'Showing ' + visible + ' / ' + total + ' events';
+    }
+
+    [fSnap, fTool, fErr].forEach(function (el) { if (el) el.addEventListener('change', applyFilters); });
+    if (fSearch) fSearch.addEventListener('input', applyFilters);
+    if (btnExpand) {
+      btnExpand.addEventListener('click', function () {
+        document.querySelectorAll('.turn-block, .step-block, .event-text').forEach(function (d) { d.open = true; });
+      });
+    }
+    if (btnCollapse) {
+      btnCollapse.addEventListener('click', function () {
+        document.querySelectorAll('.event-text').forEach(function (d) { d.open = false; });
+      });
+    }
+    applyFilters();
+  }
+})();
+</script>
+</body>
+</html>

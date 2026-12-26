@@ -156,6 +156,7 @@ export function resolveCoreBins() {
 const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 export const DEMO_MODES = Object.freeze(['offline', 'quick', 'minimal', 'autonomous', 'tbench-smoke', 'tbench-autonomous'])
 export const DEMO_DATASETS = Object.freeze(['minishop', 'terminal-bench'])
+export const OFFLINE_SCENARIOS = Object.freeze(['improved', 'overfit', 'maintained', 'regression'])
 
 export function validateMode(mode) {
   if (typeof mode !== 'string' || !DEMO_MODES.includes(mode)) {
@@ -169,6 +170,13 @@ export function validateDataset(dataset) {
     throw new Error(`Invalid --dataset "${String(dataset)}": expected one of ${DEMO_DATASETS.join(', ')}`)
   }
   return dataset
+}
+
+export function validateOfflineScenario(scenario) {
+  if (typeof scenario !== 'string' || !OFFLINE_SCENARIOS.includes(scenario)) {
+    throw new Error(`Invalid --scenario "${String(scenario)}": expected one of ${OFFLINE_SCENARIOS.join(', ')}`)
+  }
+  return scenario
 }
 
 export function validateRunId(runId) {

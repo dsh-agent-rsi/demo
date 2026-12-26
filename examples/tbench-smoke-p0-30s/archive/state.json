@@ -1,0 +1,291 @@
+{
+  "schemaVersion": 1,
+  "producer": "dsh-agent-rsi/orchestrator",
+  "campaign": "tbench-4.1-smoke-smoke",
+  "project": "tbench-4.1-smoke-smoke",
+  "configHash": "137e19ba9a1a49d43295e824c749150445ba405f0a63d3e6d3ae4cab9e05c74c",
+  "status": "completed",
+  "stopReason": "completed",
+  "budgetExhaustedDimension": null,
+  "round": 1,
+  "startedAt": "2026-12-26T11:34:47.949Z",
+  "updatedAt": "2026-12-26T11:58:22.539Z",
+  "finishedAt": "2026-12-26T11:58:22.539Z",
+  "budgetUsed": {
+    "rounds": 1,
+    "candidates": 1,
+    "replayCalls": 2,
+    "consecutiveErrors": 0
+  },
+  "bestCandidateId": "seed",
+  "frontierIds": [
+    "seed"
+  ],
+  "candidates": [
+    {
+      "id": "seed",
+      "name": "seed",
+      "parentId": null,
+      "round": 0,
+      "hypothesis": "Baseline seed configuration.",
+      "variant": {
+        "system": "You are a software and systems engineer operating inside an isolated Linux container to solve the assigned terminal task.\n\nRules:\n- Work strictly within the task workspace and solve the problem faithfully; never attempt to locate or tamper with hidden tests or grading scripts.\n- Verify your changes by running targeted commands or tests inside the container before concluding.\n- Ensure all required output files and artifacts match the exact paths, schemas, and behavior specified in the instruction.",
+        "model": "deepseek-flash"
+      },
+      "status": "seed",
+      "reason": "initial seed",
+      "metrics": {
+        "taskCount": 2,
+        "repeatCount": 2,
+        "totalRuns": 2,
+        "passRuns": 0,
+        "failRuns": 2,
+        "errorCount": 0,
+        "inconclusiveCount": 0,
+        "skippedCount": 0,
+        "inconclusiveRate": 0,
+        "passRate": 0,
+        "strictPassRate": 0,
+        "flaky": false,
+        "wilson95Low": 0,
+        "wilson95High": 0.6576197724933469,
+        "regressionRate": null,
+        "strictRegressionRate": null,
+        "regressedCount": null,
+        "nonPassFromPassCount": null,
+        "fixedCount": null,
+        "completePairs": null,
+        "score": 0,
+        "steps": 12,
+        "outputTokens": 43134,
+        "treeSteps": 12,
+        "treeOutputTokens": 43134,
+        "subagentCount": null
+      },
+      "baselineId": null,
+      "reports": {},
+      "createdAt": "2026-12-26T11:34:47.949Z",
+      "harness": {
+        "dir": "./archive/candidates/seed/harness",
+        "manifestPath": "./archive/candidates/seed/harness/manifest.json",
+        "manifestHash": "2eb4e26c54a55a1c556a7da3445e4a0a219a66cc0610772600155fbda43fba43",
+        "filesHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "fileCount": 0
+      },
+      "complexity": {
+        "systemChars": 501,
+        "promptChars": 0,
+        "injectChars": 0,
+        "inlineChars": 501,
+        "inlineLines": 6,
+        "fileCount": 0,
+        "fileChars": 0,
+        "fileLines": 0,
+        "totalChars": 501,
+        "totalLines": 6
+      }
+    },
+    {
+      "id": "candidate-a-repro-first",
+      "name": "candidate-a-repro-first",
+      "parentId": "seed",
+      "baselineId": "seed",
+      "round": 1,
+      "hypothesis": "Reproduce the failure and inspect build/test configuration before patching to avoid blind edits.",
+      "variant": {
+        "system": "You are a software and systems engineer operating inside an isolated Linux container to solve the assigned terminal task.\n\nWorkflow (Reproduce First):\n1. Before editing any files, inspect the directory layout, build/test configuration, and exact failure symptoms by running a minimal reproduction command.\n2. Identify the root cause from observed evidence rather than guessing; check edge cases, concurrency/ordering invariants, and error paths.\n3. Make minimal, clean fixes to the required source files without introducing unrelated regressions.\n4. Re-run the reproduction and any existing or self-written targeted tests to confirm the fix holds end-to-end.\n5. Verify every deliverable file and path requested in the instruction exists and has clean, valid contents before concluding.",
+        "model": "deepseek-flash"
+      },
+      "variantDelta": {
+        "system": "You are a software and systems engineer operating inside an isolated Linux container to solve the assigned terminal task.\n\nWorkflow (Reproduce First):\n1. Before editing any files, inspect the directory layout, build/test configuration, and exact failure symptoms by running a minimal reproduction command.\n2. Identify the root cause from observed evidence rather than guessing; check edge cases, concurrency/ordering invariants, and error paths.\n3. Make minimal, clean fixes to the required source files without introducing unrelated regressions.\n4. Re-run the reproduction and any existing or self-written targeted tests to confirm the fix holds end-to-end.\n5. Verify every deliverable file and path requested in the instruction exists and has clean, valid contents before concluding."
+      },
+      "status": "rejected",
+      "reason": "Candidate passRate is 0.000 (zero passing runs; set allowZeroPass: true to override).",
+      "metrics": {
+        "taskCount": 2,
+        "repeatCount": 2,
+        "totalRuns": 2,
+        "passRuns": 0,
+        "failRuns": 2,
+        "errorCount": 0,
+        "inconclusiveCount": 0,
+        "skippedCount": 0,
+        "inconclusiveRate": 0,
+        "passRate": 0,
+        "strictPassRate": 0,
+        "flaky": false,
+        "wilson95Low": 0,
+        "wilson95High": 0.6576197724933469,
+        "regressionRate": null,
+        "strictRegressionRate": null,
+        "regressedCount": 0,
+        "nonPassFromPassCount": 0,
+        "fixedCount": 0,
+        "completePairs": true,
+        "score": 0,
+        "steps": 15,
+        "outputTokens": 44468.5,
+        "treeSteps": 15,
+        "treeOutputTokens": 44468.5,
+        "subagentCount": null
+      },
+      "reports": {
+        "aggregate.html": "candidates/candidate-a-repro-first/reports/aggregate.html",
+        "aggregate.md": "candidates/candidate-a-repro-first/reports/aggregate.md"
+      },
+      "createdAt": "2026-12-26T11:34:48.064Z",
+      "harness": {
+        "dir": "./archive/candidates/candidate-a-repro-first/harness",
+        "manifestPath": "./archive/candidates/candidate-a-repro-first/harness/manifest.json",
+        "manifestHash": "26e92342631f5efcc4999d818a4c7554734abe5d75b71034c80c10a3cd7ea8e9",
+        "filesHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "fileCount": 0
+      },
+      "complexity": {
+        "systemChars": 785,
+        "promptChars": 0,
+        "injectChars": 0,
+        "inlineChars": 785,
+        "inlineLines": 8,
+        "fileCount": 0,
+        "fileChars": 0,
+        "fileLines": 0,
+        "totalChars": 785,
+        "totalLines": 8
+      },
+      "mutation": {
+        "passed": true,
+        "changedFields": [
+          "system"
+        ],
+        "changedFiles": [],
+        "changedLines": 10,
+        "changedChars": 1032,
+        "totalChars": 785,
+        "totalLines": 8,
+        "violations": []
+      },
+      "preflight": {
+        "status": "pass",
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "errored": 0,
+        "durationMs": 82,
+        "checks": [
+          {
+            "name": "system-prompt-guard",
+            "status": "pass",
+            "durationMs": 82,
+            "reason": "System prompt passed length and isolation checks.",
+            "metrics": {
+              "systemChars": 785,
+              "systemLines": 8
+            }
+          }
+        ]
+      },
+      "pairedBaselineMetrics": {
+        "taskCount": 2,
+        "repeatCount": 2,
+        "totalRuns": 2,
+        "passRuns": 0,
+        "failRuns": 2,
+        "errorCount": 0,
+        "inconclusiveCount": 0,
+        "skippedCount": 0,
+        "inconclusiveRate": 0,
+        "passRate": 0,
+        "strictPassRate": 0,
+        "flaky": false,
+        "wilson95Low": 0,
+        "wilson95High": 0.6576197724933469,
+        "regressionRate": null,
+        "strictRegressionRate": null,
+        "regressedCount": null,
+        "nonPassFromPassCount": null,
+        "fixedCount": null,
+        "completePairs": null,
+        "score": 0,
+        "steps": 12,
+        "outputTokens": 43134,
+        "treeSteps": 12,
+        "treeOutputTokens": 43134,
+        "subagentCount": null
+      },
+      "pairedDelta": {
+        "passRate": 0,
+        "strictPassRate": 0,
+        "score": 0,
+        "treeSteps": 3,
+        "treeOutputTokens": 1334.5
+      },
+      "aggregateVerdict": {
+        "status": "pass",
+        "score": null,
+        "explain": "All 1 required gate passed."
+      },
+      "stage": "full"
+    }
+  ],
+  "reservedTasks": [
+    {
+      "id": "bun-sourcemap-leak",
+      "sessionId": "fresh:tb41:bun-sourcemap-leak",
+      "turn": 1
+    },
+    {
+      "id": "session-window-debug",
+      "sessionId": "fresh:tb41:session-window-debug",
+      "turn": 1
+    },
+    {
+      "id": "risk-scorer-replay",
+      "sessionId": "fresh:tb41:risk-scorer-replay",
+      "turn": 1
+    }
+  ],
+  "evalFreeze": {
+    "schemaVersion": 1,
+    "createdAt": "2026-12-26T11:34:47.978Z",
+    "filesHash": "bea2ef1763788eaad57a8cb998f59fb5e056bec62496efab6ab760fccdb8e6a2",
+    "files": [
+      {
+        "path": "<demo-root>/datasets/terminal-bench/manifest.json",
+        "role": "extraFrozenFile",
+        "sha256": "cbb1d0d0b46d92994e6473544e36e61f663429a624f59fb26e6085cff613fbe1",
+        "bytes": 3424
+      },
+      {
+        "path": "<demo-root>/evaluators/terminal-bench/evaluation.yaml",
+        "role": "spec",
+        "sha256": "a74e8884a042519e461793e3bc56af6d8819c5b73164d4a704f2d828bbea7cd7",
+        "bytes": 561
+      },
+      {
+        "path": "<demo-root>/evaluators/terminal-bench/tbench-reward.mjs",
+        "role": "evaluator:tbench-reward:dep",
+        "sha256": "2012877db3a4b0720a37157e13687d0f9adfb07fe68e58662eb8b8af7ec4e7b9",
+        "bytes": 4042
+      },
+      {
+        "path": "<demo-root>/scripts/lib/harbor-replay.mjs",
+        "role": "evaluator:tbench-reward:dep",
+        "sha256": "d8e963d2c1b81a325ecf23315ca18d4487955d9f7301715beaf5d57da32a4a95",
+        "bytes": 42062
+      },
+      {
+        "path": "<demo-root>/scripts/lib/paths.mjs",
+        "role": "evaluator:tbench-reward:dep",
+        "sha256": "7366e3136640fedcd4da6b8450c9d1ae092f235799f2fbad4c254c0b1c7ba136",
+        "bytes": 8638
+      },
+      {
+        "path": "<demo-root>/scripts/lib/proc.mjs",
+        "role": "evaluator:tbench-reward:dep",
+        "sha256": "c7bac095dba7ce9db973130401ac60068848da7ae36ae7ce256a13f64444ff6c",
+        "bytes": 6467
+      }
+    ]
+  }
+}

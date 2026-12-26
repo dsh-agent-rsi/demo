@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "producer": "dsh-agent-rsi/orchestrator",
+  "stage": "preflight",
+  "candidateId": "candidate-a-repro-first",
+  "status": "pass",
+  "passed": 1,
+  "failed": 0,
+  "skipped": 0,
+  "errored": 0,
+  "durationMs": 82,
+  "checks": [
+    {
+      "name": "system-prompt-guard",
+      "status": "pass",
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 82,
+      "reason": "System prompt passed length and isolation checks.",
+      "metrics": {
+        "systemChars": 785,
+        "systemLines": 8
+      },
+      "stdout": "{\"status\":\"pass\",\"reason\":\"System prompt passed length and isolation checks.\",\"metrics\":{\"systemChars\":785,\"systemLines\":8}}\n",
+      "stderr": ""
+    }
+  ]
+}

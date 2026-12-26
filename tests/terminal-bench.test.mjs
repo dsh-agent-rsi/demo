@@ -902,3 +902,119 @@ test('spawnBinAsync resolves ETIMEDOUT promptly even when a grandchild inherits 
   assert.ok(elapsed < 2500, `expected prompt timeout resolution, took ${elapsed}ms`)
 })
 
+test('Terminal-Bench quick preset has 6/3/3 single-service split, scales maxReplayCalls, and dry-run previews cleanly', async () => {
+  const { getTbenchPreset } = await import('../scripts/tbench-fetch.mjs')
+  const { buildTbenchCampaignConfig, formatTbenchDryRunText } = await import('../scripts/lib/tbench-runner.mjs')
+  const smoke = getTbenchPreset('smoke')
+  const quick = getTbenchPreset('quick')
+  assert.equal(quick.all.length, 12)
+  assert.equal(quick.search.length, 6)
+  assert.equal(quick.validation.length, 3)
+  assert.equal(quick.holdout.length, 3)
+  for (const t of quick.all) {
+    assert.equal(t.multiService, false)
+    assert.equal(t.verifierEnvironmentMode, 'separate')
+  }
+  for (const st of smoke.all) {
+    const match = quick.all.find(t => t.id === st.id)
+    assert.ok(match, `smoke task ${st.id} must be preserved in quick preset`)
+    assert.equal(match.split, st.split)
+  }
+
+  const plan = buildTbenchDryRunPlan({ mode: 'tbench-smoke', presetName: 'quick', opts: { model: 'deepseek-flash' } })
+  assert.equal(plan.maxTaskExecutions, 24)
+  assert.equal(plan.firstCandidateMinCalls, 540)
+  assert.equal(plan.maxModelCallsUpperBound, 720)
+  const text = formatTbenchDryRunText({ ...plan, previewOnly: true })
+  assert.match(text, /npm run tbench:fetch -- --preset quick/)
+  assert.match(text, /npm run tbench:quick -- --live/)
+
+  const tmp = mkdtempSync(join(tmpdir(), 'dsh-tb-quick-cfg-'))
+  try {
+    const cfg = buildTbenchCampaignConfig({
+      mode: 'tbench-smoke',
+      presetName: 'quick',
+      outPath: join(tmp, 'campaign.yaml'),
+      options: { model: 'deepseek-flash' }
+    })
+    assert.ok(cfg.budget.maxReplayCalls >= 12, `expected scaled maxReplayCalls >= 12, got ${cfg.budget.maxReplayCalls}`)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+
+  const res = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', 'scripts/run.mjs', 'tbench-smoke', '--preset', 'quick', '--dry-run', '--model', 'deepseek-flash', '--json'],
+    { cwd: DEMO_ROOT, encoding: 'utf8' }
+  )
+  assert.equal(res.status, 0, res.stderr)
+  const cliPlan = JSON.parse(res.stdout)
+  assert.equal(cliPlan.preset, 'quick')
+  assert.equal(cliPlan.splits.search, 6)
+  assert.equal(cliPlan.splits.validation, 3)
+  assert.equal(cliPlan.splits.holdout, 3)
+
+  // Verify `tbench-quick` works directly as a CLI alias (for dsh-demo / PowerShell)
+  const aliasRes = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', 'scripts/run.mjs', 'tbench-quick', '--dry-run', '--model', 'deepseek-flash', '--json'],
+    { cwd: DEMO_ROOT, encoding: 'utf8' }
+  )
+  assert.equal(aliasRes.status, 0, aliasRes.stderr)
+  const aliasPlan = JSON.parse(aliasRes.stdout)
+  assert.equal(aliasPlan.preset, 'quick')
+  assert.equal(aliasPlan.maxTaskExecutions, 24)
+})
+
+test('packaged real-cloud reference example p0-smoke-30s is valid, portable, and contains no secrets or host paths', async () => {
+  const { readdirSync } = await import('node:fs')
+  const exDir = join(DEMO_ROOT, 'examples', 'tbench-smoke-p0-30s')
+  const summaryPath = join(exDir, 'summary.json')
+  const htmlPath = join(exDir, 'reports', 'demo-summary.html')
+  const progressPath = join(exDir, 'tbench-progress.log')
+  const aggHtmlPath = join(exDir, 'archive', 'candidates', 'candidate-a-repro-first', 'reports', 'aggregate.html')
+  for (const p of [summaryPath, htmlPath, progressPath, aggHtmlPath]) {
+    assert.equal(existsSync(p), true, `missing reference artifact: ${p}`)
+  }
+  assert.equal(existsSync(join(exDir, 'archive', 'wt')), false)
+  assert.equal(existsSync(join(exDir, 'public-search-tasks')), false)
+
+  const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
+  assert.equal(summary.runId, 'p0-smoke-30s')
+  assert.equal(summary.executionMode, 'fresh_episode')
+  assert.equal(summary.outcome.overall, 'maintained')
+  assert.equal(summary.budgetSummary.totalArms, 4)
+  assert.equal(summary.budgetSummary.billableUsageComplete, true)
+  assert.equal(summary.budgetSummary.telemetryComplete, false)
+  assert.equal(summary.models.evaluate, 'deepseek-flash')
+  assert.equal(summary.models.recordSource, 'not_applicable')
+
+  const progress = readFileSync(progressPath, 'utf8')
+  assert.equal((progress.match(/\[tbench\] start /g) ?? []).length, 4)
+  assert.equal((progress.match(/\[tbench\] done {2}/g) ?? []).length, 4)
+
+  const walk = (dir) => {
+    const out = []
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) out.push(...walk(full))
+      else if (entry.isFile()) out.push(full)
+    }
+    return out
+  }
+  for (const f of walk(exDir)) {
+    const content = readFileSync(f, 'utf8')
+    assert.equal(content.includes('/home/antigravity'), false, `host path leaked in ${f}`)
+    assert.equal(content.includes('/opt/nvm/'), false, `VM node path leaked in ${f}`)
+    assert.equal(
+      /\bsk-[A-Za-z0-9_-]{12,}|DSH_HARBOR_API_KEY|CkwK|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(content),
+      false,
+      `secret marker found in ${f}`,
+    )
+    if (!f.endsWith('/README.md') && !f.endsWith('\\README.md')) {
+      assert.equal(/DEEPSEEK_API_KEY/.test(content), false, `API key env var marker found in ${f}`)
+    }
+  }
+})
+
+

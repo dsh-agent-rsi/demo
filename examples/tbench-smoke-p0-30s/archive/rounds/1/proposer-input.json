@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "producer": "dsh-agent-rsi/orchestrator",
+  "campaign": "tbench-4.1-smoke-smoke",
+  "project": "tbench-4.1-smoke-smoke",
+  "round": 1,
+  "maxProposals": 1,
+  "config": {
+    "dataset": "terminal-bench",
+    "publicSearchTasksDir": "./public-search-tasks"
+  },
+  "parent": {
+    "id": "seed",
+    "variant": {
+      "system": "You are a software and systems engineer operating inside an isolated Linux container to solve the assigned terminal task.\n\nRules:\n- Work strictly within the task workspace and solve the problem faithfully; never attempt to locate or tamper with hidden tests or grading scripts.\n- Verify your changes by running targeted commands or tests inside the container before concluding.\n- Ensure all required output files and artifacts match the exact paths, schemas, and behavior specified in the instruction.",
+      "model": "deepseek-flash"
+    },
+    "metrics": null
+  },
+  "frontierIds": [
+    "seed"
+  ],
+  "bestCandidateId": "seed",
+  "tasks": [
+    {
+      "id": "bun-sourcemap-leak",
+      "sessionId": "fresh:tb41:bun-sourcemap-leak",
+      "targetMode": "root"
+    },
+    {
+      "id": "session-window-debug",
+      "sessionId": "fresh:tb41:session-window-debug",
+      "targetMode": "root"
+    }
+  ],
+  "history": [
+    {
+      "id": "seed",
+      "name": "seed",
+      "parentId": null,
+      "round": 0,
+      "status": "seed",
+      "reason": "initial seed",
+      "hypothesis": "Baseline seed configuration.",
+      "variant": {
+        "system": "You are a software and systems engineer operating inside an isolated Linux container to solve the assigned terminal task.\n\nRules:\n- Work strictly within the task workspace and solve the problem faithfully; never attempt to locate or tamper with hidden tests or grading scripts.\n- Verify your changes by running targeted commands or tests inside the container before concluding.\n- Ensure all required output files and artifacts match the exact paths, schemas, and behavior specified in the instruction.",
+        "model": "deepseek-flash"
+      },
+      "metrics": null,
+      "complexity": {
+        "systemChars": 501,
+        "promptChars": 0,
+        "injectChars": 0,
+        "inlineChars": 501,
+        "inlineLines": 6,
+        "fileCount": 0,
+        "fileChars": 0,
+        "fileLines": 0,
+        "totalChars": 501,
+        "totalLines": 6
+      }
+    }
+  ],
+  "searchTaskSummaries": {}
+}

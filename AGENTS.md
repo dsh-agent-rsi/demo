@@ -27,19 +27,26 @@ using the four core `@dsh-agent-rsi/*` CLIs (`replay`, `eval`, `reader`, `orches
    npm run quick -- --account --json
    npm run minimal -- --model deepseek-flash --json
    npm run tbench:smoke -- --model deepseek-flash --json
+   npm run tbench:quick -- --model deepseek-flash --json
    ```
    *(On Windows PowerShell, use `npm.cmd run ... -- ...` or `node --disable-warning=ExperimentalWarning scripts/run.mjs ...` because `npm.ps1` can drop forwarded `--` flags.)*
 
 3. **Verify toolchain with zero API cost**:
-   - MiniShop offline loop:
+   - MiniShop offline loop (all 4 RSI outcomes/gates: `improved`, `overfit`, `maintained`, `regression`):
      ```bash
      npm run offline -- --json
+     npm run offline -- --scenario overfit --json
+     npm run offline -- --scenario maintained --json
+     npm run offline -- --scenario regression --json
      ```
    - Terminal-Bench v4.1.0 fetch + Docker Oracle/NOP self-check:
      ```bash
      npm run tbench:fetch -- --json
+     # Or P1 stratified quick split (6/3/3 = 12 tasks):
+     npm run tbench:fetch -- --preset quick --json
      npm run tbench:doctor -- --verify-oracle --task bun-sourcemap-leak --json
      ```
+   - Reference cloud execution archive (no API cost to inspect): `examples/tbench-smoke-p0-30s/` (`p0-smoke-30s`, `fresh_episode`, `maintained`, `$0.2361` peak / `$0.1180` off-peak).
    Inspect `runId`, `executionMode` (`"checkpoint_fork"` vs `"fresh_episode"`), `outcome` (`search`, `validation`, `holdout`, `overall`, `validationPassedCandidates`, `selectedCandidateId`, `selectionReason`, `holdoutSkipReason`), `models` (`recordSource`, `evaluateSource`, `aligned`), `dbIntegrity.verified`, `budgetSummary` (`costKnown`, `knownCostUsd`, `billableUsageComplete`, `telemetryComplete`, `usageMissingCounts`, `replay`, `proposer`), `candidates`, and `reportFiles` (relative links).
 
 4. **Run live RSI only when explicitly requested and budgeted (requires `--live`)**:
@@ -59,6 +66,10 @@ using the four core `@dsh-agent-rsi/*` CLIs (`replay`, `eval`, `reader`, `orches
    - Terminal-Bench P0 Smoke mode (8 max Fresh-Episode arms, API key or `--base-url` ONLY — `--account` is refused):
      ```bash
      DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00 --json
+     ```
+   - Terminal-Bench P1 Quick mode (24 max Fresh-Episode arms, 6/3/3 stratified split):
+     ```bash
+     DEEPSEEK_API_KEY="sk-..." npm run tbench:quick -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 720 --max-cost-usd 2.00 --json
      ```
    - Terminal-Bench Autonomous mode (L2 external CLI seeing only `<runDir>/public-search-tasks/`):
      ```bash

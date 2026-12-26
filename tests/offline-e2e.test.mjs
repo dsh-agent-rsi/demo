@@ -173,3 +173,79 @@ test('offline end-to-end flow verifies doctor, orchestrator, holdout, reports, w
     }
   }
 })
+
+test('offline --scenario supports overfit, maintained, and regression gates and rejects invalid flags', () => {
+  const tmpHome = mkdtempSync(join(tmpdir(), 'dsh-demo-scenarios-'))
+  try {
+    const runOfflineScenario = (scenario) => {
+      const res = spawnSync(
+        process.execPath,
+        ['--disable-warning=ExperimentalWarning', 'scripts/run.mjs', 'offline', '--scenario', scenario, '--run-id', `sc-${scenario}`, '--json'],
+        {
+          cwd: DEMO_ROOT,
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+          env: { ...process.env, DSH_DEMO_HOME: tmpHome }
+        }
+      )
+      assert.equal(res.status, 0, `${scenario} failed: ${res.stderr || res.stdout}`)
+      return JSON.parse(res.stdout)
+    }
+
+    const overfit = runOfflineScenario('overfit')
+    assert.equal(overfit.scenario, 'overfit')
+    assert.equal(overfit.outcome.search, 'improved')
+    assert.equal(overfit.outcome.validation, 'rejected')
+    assert.equal(overfit.outcome.holdout, null)
+    assert.equal(overfit.outcome.overall, 'maintained')
+    assert.equal(overfit.bestCandidateId, 'seed')
+    assert.match(readFileSync(join(overfit.reportsDir, 'demo-summary.md'), 'utf8'), /\*\*Scenario\*\*: `overfit`/)
+    assert.match(readFileSync(join(overfit.reportsDir, 'demo-summary.html'), 'utf8'), /Scenario: <code>overfit<\/code>/)
+
+    const maintained = runOfflineScenario('maintained')
+    assert.equal(maintained.scenario, 'maintained')
+    assert.equal(maintained.outcome.overall, 'maintained')
+    assert.equal(maintained.outcome.selectionReason, 'seed_preferred_over_admitted')
+    assert.equal(maintained.outcome.holdoutSkipReason, 'seed_preferred')
+    assert.ok(maintained.outcome.validationPassedCandidates.length >= 1)
+    assert.equal(maintained.bestCandidateId, 'seed')
+
+    const regression = runOfflineScenario('regression')
+    assert.equal(regression.scenario, 'regression')
+    assert.equal(regression.outcome.search, 'regressed')
+    assert.equal(regression.outcome.validation, null)
+    assert.equal(regression.outcome.overall, 'maintained')
+    assert.equal(regression.bestCandidateId, 'seed')
+    assert.ok(regression.candidates.some(c => c.status === 'rejected' && (c.metrics?.regressedCount ?? 0) >= 1))
+
+    // Reject invalid scenario name
+    const badName = spawnSync(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', 'scripts/run.mjs', 'offline', '--scenario', 'bogus', '--json'],
+      { cwd: DEMO_ROOT, encoding: 'utf8', env: { ...process.env, DSH_DEMO_HOME: tmpHome } }
+    )
+    assert.notEqual(badName.status, 0)
+    assert.match(badName.stdout + badName.stderr, /Invalid --scenario/)
+
+    // Reject --scenario on non-offline command
+    const badCmd = spawnSync(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', 'scripts/run.mjs', 'quick', '--scenario', 'overfit', '--dry-run', '--json'],
+      { cwd: DEMO_ROOT, encoding: 'utf8', env: { ...process.env, DSH_DEMO_HOME: tmpHome } }
+    )
+    assert.notEqual(badCmd.status, 0)
+    assert.match(badCmd.stdout + badCmd.stderr, /only supported with the offline command/)
+
+    // Reject --scenario combined with --quick (quick drops regression/maintained discriminator tasks)
+    const badQuick = spawnSync(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', 'scripts/run.mjs', 'offline', '--quick', '--scenario', 'regression', '--json'],
+      { cwd: DEMO_ROOT, encoding: 'utf8', env: { ...process.env, DSH_DEMO_HOME: tmpHome } }
+    )
+    assert.notEqual(badQuick.status, 0)
+    assert.match(badQuick.stdout + badQuick.stderr, /requires the full 12-task offline split/)
+  } finally {
+    rmSync(tmpHome, { recursive: true, force: true })
+  }
+})
+

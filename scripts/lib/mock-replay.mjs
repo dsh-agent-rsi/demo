@@ -131,6 +131,28 @@ const PARTIAL_SEMANTIC_BUG_SQL = {
   `
 }
 
+// Intentional valid read-only SQL regressions used by offline `--scenario overfit`
+// and `--scenario regression` to demonstrate Validation/regression gates.
+const REGRESSION_SQL = {
+  'search-top-product': `
+    SELECT p.product_id, p.name, SUM(oi.quantity) AS total_qty
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    JOIN products p ON p.product_id = oi.product_id
+    WHERE o.status = 'completed'
+    GROUP BY p.product_id, p.name
+    ORDER BY total_qty ASC, p.product_id ASC
+    LIMIT 1
+  `,
+  'val-region-customer-count': `
+    SELECT region, COUNT(*) AS customer_count
+    FROM customers
+    WHERE segment = 'vip'
+    GROUP BY region
+    ORDER BY region ASC
+  `
+}
+
 function detectTier(variant) {
   const sys = String(variant?.system ?? '').toLowerCase()
   if (sys.includes('reconciliation') || sys.includes('self-check')) return 'strict-audit'
@@ -139,8 +161,23 @@ function detectTier(variant) {
   return 'baseline'
 }
 
-function selectSqlFor(taskId, tier, answers) {
+function selectSqlFor(taskId, tier, answers, scenario = 'improved') {
   const ref = answers.tasks[taskId].referenceSql
+  if (scenario === 'maintained') {
+    // Keep one Canary task passing identically across all tiers so candidates pass
+    // allowZeroPass + Validation while tying baseline (seed wins Occam tie-break).
+    if (taskId === 'search-monthly-net-paid') return ref
+    return NAIVE_SQL[taskId] ?? ref
+  }
+  if (scenario === 'regression') {
+    if (tier === 'baseline') return NAIVE_SQL[taskId] ?? ref
+    if (taskId === 'search-monthly-net-paid' || taskId === 'search-repeat-purchase-rate') return ref
+    if (taskId === 'search-top-product') return REGRESSION_SQL['search-top-product']
+    return NAIVE_SQL[taskId] ?? ref
+  }
+  if (scenario === 'overfit' && tier !== 'baseline' && taskId.startsWith('val-')) {
+    return REGRESSION_SQL[taskId] ?? NAIVE_SQL[taskId] ?? ref
+  }
   if (tier === 'strict-audit') return ref
   if (tier === 'semantic-verify') {
     return PARTIAL_SEMANTIC_BUG_SQL[taskId] ?? ref
@@ -184,7 +221,8 @@ function usageForTier(tier, taskId) {
 
 function buildArm({ request, armSpec, group, repeat, taskId, answers, dbPath }) {
   const tier = detectTier(armSpec)
-  const sql = selectSqlFor(taskId, tier, answers).trim().replace(/\s+/g, ' ')
+  const scenario = process.env.DSH_DEMO_OFFLINE_SCENARIO || 'improved'
+  const sql = selectSqlFor(taskId, tier, answers, scenario).trim().replace(/\s+/g, ' ')
   const res = executeReadonlySql(dbPath, sql, { maxRows: 200 })
   const usage = usageForTier(tier, taskId)
   const armName = request.repeats > 1 ? `${group}-${repeat}` : group

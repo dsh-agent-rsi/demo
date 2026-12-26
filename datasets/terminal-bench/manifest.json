@@ -69,6 +69,169 @@
           "multiService": false
         }
       ]
+    },
+    "quick": {
+      "description": "P1 stratified split (6 Search / 3 Validation / 3 Holdout): twelve verified lightweight single-service separate-verifier CPU tasks across Software, ML, and Operations, preserving all 4 smoke tasks in their exact splits.",
+      "defaultAgentTimeoutSec": 900,
+      "defaultMaxSteps": 30,
+      "tasks": [
+        {
+          "id": "bun-sourcemap-leak",
+          "split": "search",
+          "taskVersion": "2.2.0",
+          "category": "Software",
+          "subcategory": "Systems",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 600,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "session-window-debug",
+          "split": "search",
+          "taskVersion": "2.3.0",
+          "category": "Software",
+          "subcategory": "Systems",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 300,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "embedding-drift-monitor",
+          "split": "search",
+          "taskVersion": "2.3.0",
+          "category": "ML",
+          "subcategory": "Inference",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 300,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "photonic-waveguide-routing",
+          "split": "search",
+          "taskVersion": "2.1.1",
+          "category": "Software",
+          "subcategory": "Algorithms",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 300,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "production-planning",
+          "split": "search",
+          "taskVersion": "2.0.6",
+          "category": "Operations",
+          "subcategory": "Supply chain",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 120,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "react-lead-form",
+          "split": "search",
+          "taskVersion": "2.3.0",
+          "category": "Software",
+          "subcategory": "Frontend",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 900,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "risk-scorer-replay",
+          "split": "validation",
+          "taskVersion": "2.2.1",
+          "category": "ML",
+          "subcategory": "Evaluation",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 300,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "batched-eval-parity",
+          "split": "validation",
+          "taskVersion": "3.1.1",
+          "category": "ML",
+          "subcategory": "Evaluation",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 900,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "fin-saccr-rwa",
+          "split": "validation",
+          "taskVersion": "3.0.6",
+          "category": "Operations",
+          "subcategory": "Finance",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 600,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "mvcc-lsm-compaction",
+          "split": "holdout",
+          "taskVersion": "2.2.1",
+          "category": "Software",
+          "subcategory": "Databases",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 900,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "vf2-speedup-networkx",
+          "split": "holdout",
+          "taskVersion": "3.2.1",
+          "category": "Software",
+          "subcategory": "Algorithms",
+          "cpus": 2,
+          "memoryMb": 8192,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 900,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        },
+        {
+          "id": "cargo-flight-dispatch",
+          "split": "holdout",
+          "taskVersion": "2.4.0",
+          "category": "Operations",
+          "subcategory": "Logistics",
+          "cpus": 2,
+          "memoryMb": 4096,
+          "storageMb": 10240,
+          "verifierTimeoutSec": 600,
+          "verifierEnvironmentMode": "separate",
+          "multiService": false
+        }
+      ]
     }
   },
   "excludedFromP0SmokeNotes": [

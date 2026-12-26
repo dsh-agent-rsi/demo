@@ -1,0 +1,142 @@
+{
+  "id": "candidate-a-repro-first",
+  "name": "candidate-a-repro-first",
+  "parentId": "seed",
+  "baselineId": "seed",
+  "round": 1,
+  "hypothesis": "Reproduce the failure and inspect build/test configuration before patching to avoid blind edits.",
+  "variant": {
+    "system": "You are a software and systems engineer operating inside an isolated Linux container to solve the assigned terminal task.\n\nWorkflow (Reproduce First):\n1. Before editing any files, inspect the directory layout, build/test configuration, and exact failure symptoms by running a minimal reproduction command.\n2. Identify the root cause from observed evidence rather than guessing; check edge cases, concurrency/ordering invariants, and error paths.\n3. Make minimal, clean fixes to the required source files without introducing unrelated regressions.\n4. Re-run the reproduction and any existing or self-written targeted tests to confirm the fix holds end-to-end.\n5. Verify every deliverable file and path requested in the instruction exists and has clean, valid contents before concluding.",
+    "model": "deepseek-flash"
+  },
+  "variantDelta": {
+    "system": "You are a software and systems engineer operating inside an isolated Linux container to solve the assigned terminal task.\n\nWorkflow (Reproduce First):\n1. Before editing any files, inspect the directory layout, build/test configuration, and exact failure symptoms by running a minimal reproduction command.\n2. Identify the root cause from observed evidence rather than guessing; check edge cases, concurrency/ordering invariants, and error paths.\n3. Make minimal, clean fixes to the required source files without introducing unrelated regressions.\n4. Re-run the reproduction and any existing or self-written targeted tests to confirm the fix holds end-to-end.\n5. Verify every deliverable file and path requested in the instruction exists and has clean, valid contents before concluding."
+  },
+  "status": "rejected",
+  "reason": "Candidate passRate is 0.000 (zero passing runs; set allowZeroPass: true to override).",
+  "metrics": {
+    "taskCount": 2,
+    "repeatCount": 2,
+    "totalRuns": 2,
+    "passRuns": 0,
+    "failRuns": 2,
+    "errorCount": 0,
+    "inconclusiveCount": 0,
+    "skippedCount": 0,
+    "inconclusiveRate": 0,
+    "passRate": 0,
+    "strictPassRate": 0,
+    "flaky": false,
+    "wilson95Low": 0,
+    "wilson95High": 0.6576197724933469,
+    "regressionRate": null,
+    "strictRegressionRate": null,
+    "regressedCount": 0,
+    "nonPassFromPassCount": 0,
+    "fixedCount": 0,
+    "completePairs": true,
+    "score": 0,
+    "steps": 15,
+    "outputTokens": 44468.5,
+    "treeSteps": 15,
+    "treeOutputTokens": 44468.5,
+    "subagentCount": null
+  },
+  "reports": {
+    "aggregate.html": "candidates/candidate-a-repro-first/reports/aggregate.html",
+    "aggregate.md": "candidates/candidate-a-repro-first/reports/aggregate.md"
+  },
+  "createdAt": "2026-12-26T11:34:48.064Z",
+  "harness": {
+    "dir": "./archive/candidates/candidate-a-repro-first/harness",
+    "manifestPath": "./archive/candidates/candidate-a-repro-first/harness/manifest.json",
+    "manifestHash": "26e92342631f5efcc4999d818a4c7554734abe5d75b71034c80c10a3cd7ea8e9",
+    "filesHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "fileCount": 0
+  },
+  "complexity": {
+    "systemChars": 785,
+    "promptChars": 0,
+    "injectChars": 0,
+    "inlineChars": 785,
+    "inlineLines": 8,
+    "fileCount": 0,
+    "fileChars": 0,
+    "fileLines": 0,
+    "totalChars": 785,
+    "totalLines": 8
+  },
+  "mutation": {
+    "passed": true,
+    "changedFields": [
+      "system"
+    ],
+    "changedFiles": [],
+    "changedLines": 10,
+    "changedChars": 1032,
+    "totalChars": 785,
+    "totalLines": 8,
+    "violations": []
+  },
+  "preflight": {
+    "status": "pass",
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0,
+    "errored": 0,
+    "durationMs": 82,
+    "checks": [
+      {
+        "name": "system-prompt-guard",
+        "status": "pass",
+        "durationMs": 82,
+        "reason": "System prompt passed length and isolation checks.",
+        "metrics": {
+          "systemChars": 785,
+          "systemLines": 8
+        }
+      }
+    ]
+  },
+  "pairedBaselineMetrics": {
+    "taskCount": 2,
+    "repeatCount": 2,
+    "totalRuns": 2,
+    "passRuns": 0,
+    "failRuns": 2,
+    "errorCount": 0,
+    "inconclusiveCount": 0,
+    "skippedCount": 0,
+    "inconclusiveRate": 0,
+    "passRate": 0,
+    "strictPassRate": 0,
+    "flaky": false,
+    "wilson95Low": 0,
+    "wilson95High": 0.6576197724933469,
+    "regressionRate": null,
+    "strictRegressionRate": null,
+    "regressedCount": null,
+    "nonPassFromPassCount": null,
+    "fixedCount": null,
+    "completePairs": null,
+    "score": 0,
+    "steps": 12,
+    "outputTokens": 43134,
+    "treeSteps": 12,
+    "treeOutputTokens": 43134,
+    "subagentCount": null
+  },
+  "pairedDelta": {
+    "passRate": 0,
+    "strictPassRate": 0,
+    "score": 0,
+    "treeSteps": 3,
+    "treeOutputTokens": 1334.5
+  },
+  "aggregateVerdict": {
+    "status": "pass",
+    "score": null,
+    "explain": "All 1 required gate passed."
+  },
+  "stage": "full"
+}

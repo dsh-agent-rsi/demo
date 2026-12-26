@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "candidateId": "candidate-a-repro-first",
+  "parentId": "seed",
+  "manifestHash": "26e92342631f5efcc4999d818a4c7554734abe5d75b71034c80c10a3cd7ea8e9",
+  "filesHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "patchSnapshotRelPath": null,
+  "complexity": {
+    "systemChars": 785,
+    "promptChars": 0,
+    "injectChars": 0,
+    "inlineChars": 785,
+    "inlineLines": 8,
+    "fileCount": 0,
+    "fileChars": 0,
+    "fileLines": 0,
+    "totalChars": 785,
+    "totalLines": 8
+  },
+  "files": []
+}

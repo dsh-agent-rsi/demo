@@ -18,16 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Unit & stub-Harbor end-to-end test coverage in `tests/terminal-bench.test.mjs` and `tests/test_dsh_rsi_agent.py`.
   - Host public CA bundle passthrough (`extra_ca_certs_file` / `NODE_EXTRA_CA_CERTS`) and pinned DSH runtime tarball caching (`runtime_cache_dir`, `.demo/cache/dsh-runtime/`, disable via `DSH_TBENCH_DISABLE_CACHE=1`) in `DshRsiHarborAgent`.
   - Live per-arm `stderr` progress lines in `scripts/lib/harbor-replay.mjs` (suppress with `DSH_TBENCH_QUIET=1`), cached `uvx` / custom-bin Harbor semver probing, and `firstCandidateMinCalls` reserve warning in dry-run previews.
+  - Real-time cross-process progress streaming across `@dsh-agent-rsi/orchestrator`'s `spawnSync` boundary (`DSH_TBENCH_PROGRESS_FILE` + `spawnBinAsync` / `spawnJsonToolAsync` + `createProgressTailer`).
+  - Zero-cost offline 4-scenario matrix (`--scenario improved|overfit|maintained|regression` on `npm run offline`) demonstrating Search improvement, Validation overfitting rejection, Occam tie-break (`seed_preferred_over_admitted`), and `maxRegressions: 0` blocking without API spend.
+  - P1 stratified Terminal-Bench `v4.1.0` `quick` preset (`6/3/3` = 12 single-service CPU tasks across Software, ML, and Operations) plus `npm run tbench:quick` and automatic `maxReplayCalls` scaling in `scripts/lib/tbench-runner.mjs`.
+  - Sanitized real cloud reference archive `examples/tbench-smoke-p0-30s/` (from `p0-smoke-30s` live `deepseek-flash` execution on 2026-12-26) and `tbench-progress.log` export support in `npm run export`.
 
 ### Changed
 - `proposers/external.mjs` strips `DSH_TBENCH_*`, `DSH_DEMO_HOME`, `DSH_REPLAY_BIN`, `DSH_EVAL_BIN`, and `DSH_READER_BIN` from child environments and tailors optimizer prompt boundaries for `dataset: "terminal-bench"` (exposing only `<runDir>/public-search-tasks/`).
-- `scripts/lib/progress.mjs` renders explicit `fresh_episode` / `harbor-docker` badges, public benchmark contamination disclosures, `Holdout Verification (Fresh Episode)` labels, and `evaluate=... (fresh_episode)` (omitting inapplicable `record`) for Terminal-Bench runs.
+- `scripts/lib/progress.mjs` renders explicit `fresh_episode` / `harbor-docker` badges, public benchmark contamination disclosures, `Holdout Verification (Fresh Episode)` labels, `evaluate=... (fresh_episode)` (omitting inapplicable `record`), and offline `Scenario` metadata.
 - `scripts/lib/preflight-check.mjs` also flags Terminal-Bench verifier path references (`/logs/verifier`, `reward.json|txt`, `test_outputs.py`).
-- Updated Terminal-Bench live doc examples to use `--max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00` (`tbench:smoke`) and `--max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00` (`tbench:autonomous`).
+- Updated Terminal-Bench live doc examples to use `--max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00` (`tbench:smoke`) and `--max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00` (`tbench:autonomous`), and added the 3-tier Demo experience roadmap.
 
 ### Fixed
 - Fixed `classifyHarborTrial()` in `scripts/lib/harbor-replay.mjs` so clean Cordis `maxSteps` stops (`NonZeroAgentExitCodeError` + `stepLimited` + `terminalReasonKind === 'blocked'`) report `step_limit` with the verifier reward instead of `environment_error` / `error`.
 - Fixed `extractObservedModels()` for `executionMode: 'fresh_episode'` to emit `record: null` and `recordSource: 'not_applicable'` instead of inferring a non-existent record model.
+- Hardened DSH runtime cache lifecycle in `integrations/harbor/dsh_rsi_agent.py` (guarding `cache_file.is_file()`, `upload_file`, `chmod 644`, `probe`, and cleanup; moving remote tarball `rm -f` to root `finally:` for sticky `/tmp`), degraded gracefully in `harbor-replay.mjs` when cache path is blocked (`EEXIST`), and prevented `spawnBinAsync` hangs on surviving grandchild stdio pipes.
 - Quoted `process.execPath` and script paths in `tests/terminal-bench.test.mjs` for Windows installs under `C:\Program Files\nodejs\`.
 
 ## [0.3.1] - 2026-12-24

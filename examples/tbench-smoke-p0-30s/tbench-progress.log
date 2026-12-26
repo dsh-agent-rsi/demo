@@ -1,0 +1,8 @@
+[tbench] start task=bun-sourcemap-leak arm=baseline model=deepseek/deepseek-flash maxSteps=30
+[tbench] done  task=bun-sourcemap-leak arm=baseline status=completed category=task_failed score=0 steps=12 duration=367.7s
+[tbench] start task=bun-sourcemap-leak arm=candidate-a-repro-first model=deepseek/deepseek-flash maxSteps=30
+[tbench] done  task=bun-sourcemap-leak arm=candidate-a-repro-first status=completed category=task_failed score=0 steps=12 duration=198.4s
+[tbench] start task=session-window-debug arm=baseline model=deepseek/deepseek-flash maxSteps=30
+[tbench] done  task=session-window-debug arm=baseline status=completed category=task_failed score=0 steps=12 duration=424.1s
+[tbench] start task=session-window-debug arm=candidate-a-repro-first model=deepseek/deepseek-flash maxSteps=30
+[tbench] done  task=session-window-debug arm=candidate-a-repro-first status=completed category=task_failed score=0 steps=18 duration=415.9s

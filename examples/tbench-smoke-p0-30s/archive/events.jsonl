@@ -1,0 +1,5 @@
+{"ts":"2026-12-26T11:34:47.951Z","event":"campaign_started","campaign":"tbench-4.1-smoke-smoke","project":"tbench-4.1-smoke-smoke","configHash":"137e19ba9a1a49d43295e824c749150445ba405f0a63d3e6d3ae4cab9e05c74c"}
+{"ts":"2026-12-26T11:34:48.067Z","event":"mutation_checked","round":1,"candidateId":"candidate-a-repro-first","passed":true,"changedFields":["system"],"changedFiles":0,"changedLines":10,"changedChars":1032}
+{"ts":"2026-12-26T11:34:48.153Z","event":"preflight_completed","round":1,"candidateId":"candidate-a-repro-first","status":"pass","passed":1,"failed":0,"skipped":0,"errored":0,"durationMs":82}
+{"ts":"2026-12-26T11:58:22.539Z","event":"candidate_evaluated","round":1,"candidateId":"candidate-a-repro-first","parentId":"seed","status":"rejected","stage":"full","reason":"Candidate passRate is 0.000 (zero passing runs; set allowZeroPass: true to override)."}
+{"ts":"2026-12-26T11:58:22.542Z","event":"campaign_finished","status":"completed","stopReason":"completed","bestCandidateId":"seed","frontierIds":["seed"]}
