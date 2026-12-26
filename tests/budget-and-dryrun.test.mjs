@@ -194,7 +194,7 @@ test('runBudgetedOrchestratorLoop stops before candidate 2 when --max-cost-usd i
       console.log(JSON.stringify({ ok: true, cap: cfg.budget.maxCandidates }))
     `, 'utf8')
 
-    const res = runBudgetedOrchestratorLoop({
+    const res = await runBudgetedOrchestratorLoop({
       orchestratorBin: fakeOrch,
       campaignPath,
       archiveDir,
@@ -211,7 +211,7 @@ test('runBudgetedOrchestratorLoop stops before candidate 2 when --max-cost-usd i
     // (a) Stops before candidate 1 when recordBudget already meets maxCostUsd (targetMaxCandidates === 1)
     const preArchive = join(tmp, 'archive-pre')
     mkdirSync(preArchive, { recursive: true })
-    const preRes = runBudgetedOrchestratorLoop({
+    const preRes = await runBudgetedOrchestratorLoop({
       orchestratorBin: fakeOrch,
       campaignPath,
       archiveDir: preArchive,
@@ -253,7 +253,7 @@ test('runBudgetedOrchestratorLoop stops before candidate 2 when --max-cost-usd i
       writeFileSync(statePath, JSON.stringify(state))
       console.log(JSON.stringify({ ok: true }))
     `, 'utf8')
-    const resumeRes = runBudgetedOrchestratorLoop({
+    const resumeRes = await runBudgetedOrchestratorLoop({
       orchestratorBin: loggingOrch,
       campaignPath,
       archiveDir: resumeArchive,
@@ -434,7 +434,7 @@ test('regression: budget loop evaluates both candidates at 108/10, 132/10, and 1
       reports: { enabled: false, formats: ['md'] }
     }
 
-    const runCase = (label, maxTotalModelCalls, maxReplayCalls) => {
+    const runCase = async (label, maxTotalModelCalls, maxReplayCalls) => {
       const caseDir = join(tmp, label)
       mkdirSync(caseDir, { recursive: true })
       const campaignPath = join(caseDir, 'campaign.yaml')
@@ -443,7 +443,7 @@ test('regression: budget loop evaluates both candidates at 108/10, 132/10, and 1
         ...baseCampaign,
         budget: { maxRounds: 2, maxCandidates: 1, maxReplayCalls, maxConsecutiveErrors: 2 }
       }), 'utf8')
-      const res = runBudgetedOrchestratorLoop({
+      const res = await runBudgetedOrchestratorLoop({
         orchestratorBin: bins.orchestrator,
         campaignPath,
         archiveDir,
@@ -466,14 +466,14 @@ test('regression: budget loop evaluates both candidates at 108/10, 132/10, and 1
       ['cap-132-10', 132, 10],
       ['cap-108-6', 108, 6]
     ]) {
-      const { res } = runCase(label, callCap, replayCap)
+      const { res } = await runCase(label, callCap, replayCap)
       assert.equal(res.guardTriggered, false, `${label}: unexpected guardTriggered (${res.guardReason})`)
       assert.equal(res.state.budgetUsed.candidates, 2, `${label}: expected 2 candidates evaluated`)
       assert.equal(res.state.budgetUsed.replayCalls, 6, `${label}: expected 6 replay calls`)
     }
 
     // Low budget (60 total calls: 12 recorded + ~21 for cand 1 = 33, leaving 27 < 36 needed for cand 2) must stop safely
-    const { res: lowRes } = runCase('cap-60-10', 60, 10)
+    const { res: lowRes } = await runCase('cap-60-10', 60, 10)
     assert.equal(lowRes.guardTriggered, true)
     assert.match(lowRes.guardReason, /before candidate 2\/2/)
     assert.equal(lowRes.state.budgetUsed.candidates, 1)

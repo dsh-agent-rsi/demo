@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { formatDoctorText, runDoctor } from './doctor.mjs'
 import { resetDemo } from './reset.mjs'
@@ -17,6 +17,7 @@ import {
   rehydrateRecordBudget,
   saveSessionsManifest,
   spawnJsonTool,
+  spawnJsonToolAsync,
   updateCampaignBudget
 } from './lib/campaign-builder.mjs'
 import { buildExperimentOutcome } from './lib/outcome.mjs'
@@ -899,7 +900,7 @@ async function runLive(mode, opts) {
   }
 
   logStep(opts.json, 4, 6, 'Proposing & evaluating candidates (Search + Canary + Validation)')
-  const { state, guardTriggered: orchGuardTriggered, guardReason: orchGuardReason } = runBudgetedOrchestratorLoop({
+  const { state, guardTriggered: orchGuardTriggered, guardReason: orchGuardReason } = await runBudgetedOrchestratorLoop({
     orchestratorBin: bins.orchestrator,
     campaignPath,
     archiveDir,
@@ -1058,7 +1059,58 @@ async function runLive(mode, opts) {
   }
 }
 
-export function runBudgetedOrchestratorLoop({
+function createProgressTailer(filePath, { quiet = false } = {}) {
+  let offset = 0
+  if (!quiet && filePath) {
+    try {
+      if (existsSync(filePath)) offset = statSync(filePath).size
+    } catch {
+      offset = 0
+    }
+  }
+  const flush = (flushPartial = false) => {
+    if (quiet || !filePath || !existsSync(filePath)) return
+    let fd = null
+    try {
+      const size = statSync(filePath).size
+      if (size < offset) offset = 0
+      if (size <= offset) return
+      fd = openSync(filePath, 'r')
+      const chunk = Buffer.allocUnsafe(size - offset)
+      const bytesRead = readSync(fd, chunk, 0, chunk.length, offset)
+      if (bytesRead > 0) {
+        const sub = chunk.subarray(0, bytesRead)
+        const emitLen = flushPartial ? bytesRead : sub.lastIndexOf(0x0a) + 1
+        if (emitLen > 0) {
+          offset += emitLen
+          process.stderr.write(sub.subarray(0, emitLen))
+        }
+      }
+    } catch {
+      // Progress tailing is best-effort and must never abort the campaign.
+    } finally {
+      if (fd !== null) {
+        try { closeSync(fd) } catch { /* ignore */ }
+      }
+    }
+  }
+  return {
+    flush,
+    async run(fn) {
+      if (quiet || !filePath) return await fn()
+      const timer = setInterval(() => flush(false), 100)
+      timer.unref?.()
+      try {
+        return await fn()
+      } finally {
+        clearInterval(timer)
+        flush(true)
+      }
+    }
+  }
+}
+
+export async function runBudgetedOrchestratorLoop({
   orchestratorBin,
   campaignPath,
   archiveDir,
@@ -1075,8 +1127,18 @@ export function runBudgetedOrchestratorLoop({
   maxSteps = 6,
   maxReplayCalls = null,
   replayTimeoutMs = null,
+  progressTailer = null,
   toolEnv = {}
 }) {
+  const invokeOrch = (inputPayload) => {
+    const exec = () => spawnJsonToolAsync(orchestratorBin, ['--json'], {
+      cwd: DEMO_ROOT,
+      input: JSON.stringify(inputPayload),
+      env: toolEnv
+    })
+    return progressTailer ? progressTailer.run(exec) : exec()
+  }
+
   const checkBudget = (phase) => {
     const mid = computeCombinedBudgetSummary({ recordBudget, archiveDir, proposerUsagePath, model, rateOpts })
     if (maxTotalModelCalls !== null && mid.totalModelCalls >= maxTotalModelCalls) {
@@ -1104,16 +1166,12 @@ export function runBudgetedOrchestratorLoop({
   }
 
   if (!stepPerCandidate) {
-    spawnJsonTool(orchestratorBin, ['--json'], {
-      cwd: DEMO_ROOT,
-      input: JSON.stringify({
-        action: 'run',
-        config: campaignPath,
-        archive: archiveDir,
-        ...(initialResume && { resume: true }),
-        ...(replayTimeoutMs !== null && { replayTimeoutMs })
-      }),
-      env: toolEnv
+    await invokeOrch({
+      action: 'run',
+      config: campaignPath,
+      archive: archiveDir,
+      ...(initialResume && { resume: true }),
+      ...(replayTimeoutMs !== null && { replayTimeoutMs })
     })
     const state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
     return { state, guardTriggered: false, guardReason: null }
@@ -1164,16 +1222,12 @@ export function runBudgetedOrchestratorLoop({
       baseMaxReplayCalls: maxReplayCalls
     })
 
-    spawnJsonTool(orchestratorBin, ['--json'], {
-      cwd: DEMO_ROOT,
-      input: JSON.stringify({
-        action: 'run',
-        config: campaignPath,
-        archive: archiveDir,
-        ...(resume && { resume: true }),
-        ...(replayTimeoutMs !== null && { replayTimeoutMs })
-      }),
-      env: toolEnv
+    await invokeOrch({
+      action: 'run',
+      config: campaignPath,
+      archive: archiveDir,
+      ...(resume && { resume: true }),
+      ...(replayTimeoutMs !== null && { replayTimeoutMs })
     })
     resume = true
     state = JSON.parse(readFileSync(join(archiveDir, 'state.json'), 'utf8'))
@@ -1306,6 +1360,10 @@ async function runTerminalBench(mode, opts) {
   const dshVersion = opts.dshVersion || manifest.defaultDshVersion
   const envBackend = opts.envBackend || 'docker'
 
+  const progressFile = join(runDir, 'tbench-progress.log')
+  const quietProgress = process.env.DSH_TBENCH_QUIET === '1' || process.env.DSH_TBENCH_QUIET === 'true'
+  const progressTailer = createProgressTailer(progressFile, { quiet: quietProgress })
+
   const toolEnv = {
     DSH_REPLAY_BIN: process.env.DSH_TBENCH_REPLAY_BIN || HARBOR_REPLAY_BIN,
     DSH_EVAL_BIN: bins.eval,
@@ -1315,6 +1373,7 @@ async function runTerminalBench(mode, opts) {
     DSH_TBENCH_DSH_VERSION: dshVersion,
     DSH_TBENCH_AGENT_TIMEOUT_SEC: String(agentTimeoutSec),
     DSH_TBENCH_ENV: envBackend,
+    DSH_TBENCH_PROGRESS_FILE: progressFile,
     ...(opts.provider && { DSH_TBENCH_PROVIDER: opts.provider }),
     ...(opts.reasoningEffort && { DSH_TBENCH_REASONING_EFFORT: opts.reasoningEffort }),
     ...(opts.skipInstall && { DSH_TBENCH_SKIP_INSTALL: '1' }),
@@ -1366,7 +1425,7 @@ async function runTerminalBench(mode, opts) {
 
   logStep(opts.json, 2, 4, 'Evaluating candidates via Harbor Fresh-Episode Docker (Search + Validation)')
   const recordBudget = createRecordBudget()
-  const { state, guardTriggered: orchGuardTriggered, guardReason: orchGuardReason } = runBudgetedOrchestratorLoop({
+  const { state, guardTriggered: orchGuardTriggered, guardReason: orchGuardReason } = await runBudgetedOrchestratorLoop({
     orchestratorBin: bins.orchestrator,
     campaignPath,
     archiveDir,
@@ -1383,6 +1442,7 @@ async function runTerminalBench(mode, opts) {
     maxSteps,
     maxReplayCalls: baseMaxReplayCalls,
     replayTimeoutMs,
+    progressTailer,
     toolEnv
   })
   let guardTriggered = orchGuardTriggered
@@ -1416,7 +1476,7 @@ async function runTerminalBench(mode, opts) {
         templateMode: mode,
         options: { ...opts, model }
       })
-      spawnJsonTool(bins.orchestrator, ['--json'], {
+      await progressTailer.run(() => spawnJsonToolAsync(bins.orchestrator, ['--json'], {
         cwd: DEMO_ROOT,
         input: JSON.stringify({
           action: 'verify',
@@ -1426,7 +1486,7 @@ async function runTerminalBench(mode, opts) {
           replayTimeoutMs
         }),
         env: toolEnv
-      })
+      }))
       const vp = join(archiveDir, 'holdout', bestId, 'verification.json')
       if (existsSync(vp)) {
         holdoutVerification = JSON.parse(readFileSync(vp, 'utf8'))

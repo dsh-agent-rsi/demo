@@ -15,18 +15,10 @@ import {
   resolveResearchWorkspaceDir
 } from './paths.mjs'
 import { estimateCostUsd, hasBillableUsage } from './pricing.mjs'
-import { spawnBin } from './proc.mjs'
+import { spawnBin, spawnBinAsync } from './proc.mjs'
 import { computeDbFileCanonicalHash } from './workspace.mjs'
 
-export function spawnJsonTool(bin, args, { input, cwd, env } = {}) {
-  const res = spawnBin(bin, args, {
-    cwd,
-    input,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true,
-    env: env ? { ...process.env, ...env } : process.env
-  })
+function parseJsonToolResult(bin, res) {
   if (res.error) {
     throw new Error(`Failed to run ${bin}: ${res.error.message}`)
   }
@@ -43,6 +35,31 @@ export function spawnJsonTool(bin, args, { input, cwd, env } = {}) {
     throw new Error(`${bin} returned non-JSON stdout: ${raw.slice(0, 300)}`)
   }
   return parsed
+}
+
+export function spawnJsonTool(bin, args, { input, cwd, env } = {}) {
+  const res = spawnBin(bin, args, {
+    cwd,
+    input,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+    env: env ? { ...process.env, ...env } : process.env
+  })
+  return parseJsonToolResult(bin, res)
+}
+
+export async function spawnJsonToolAsync(bin, args, { input, cwd, env, timeout } = {}) {
+  const res = await spawnBinAsync(bin, args, {
+    cwd,
+    input,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+    ...(timeout !== undefined && { timeout }),
+    env: env ? { ...process.env, ...env } : process.env
+  })
+  return parseJsonToolResult(bin, res)
 }
 
 export function loadTemplate(mode) {

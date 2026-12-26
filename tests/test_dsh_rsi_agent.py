@@ -233,6 +233,15 @@ class TestDshRsiHarborAgent(unittest.TestCase):
                 asyncio.run(agent_hit.install(env_hit))
                 super_install_hit.assert_not_awaited()
                 env_hit.upload_file.assert_awaited_once_with(cache_file, "/tmp/dsh-runtime-cache.tar.gz")
+                extract_calls = [c for c in env_hit.exec.await_args_list if "tar -xzf" in c.kwargs.get("command", "")]
+                self.assertEqual(len(extract_calls), 1)
+                self.assertNotIn("rm -f", extract_calls[0].kwargs["command"])
+                root_rm_calls = [
+                    c for c in env_hit.exec.await_args_list
+                    if "rm -f /tmp/dsh-runtime-cache.tar.gz" in c.kwargs.get("command", "")
+                    and c.kwargs.get("user") == "root"
+                ]
+                self.assertEqual(len(root_rm_calls), 1)
 
             # 3) Corrupted cache: cleans up ~/.local/node and falls back to super().install().
             env_bad = create_autospec(BaseEnvironment, instance=True)
@@ -256,6 +265,78 @@ class TestDshRsiHarborAgent(unittest.TestCase):
                 super_install_bad.assert_awaited_once()
                 rm_cmds = [c.kwargs["command"] for c in env_bad.exec.await_args_list]
                 self.assertTrue(any('rm -rf "$HOME/.local/node"' in cmd for cmd in rm_cmds))
+
+    def test_install_falls_back_on_cache_upload_chmod_and_probe_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            cache_dir.mkdir()
+            cache_file = cache_dir / "dsh-0.3.0-rc.4-x86_64-glibc.tar.gz"
+            cache_file.write_bytes(b"cached-bytes")
+
+            async def fake_download(_remote: str, target: Path | str) -> None:
+                Path(target).write_bytes(b"repacked-bytes")
+
+            # 1) upload_file failure -> falls back to super().install() and still saves cache.
+            env_upload_fail = create_autospec(BaseEnvironment, instance=True)
+            env_upload_fail.upload_file = AsyncMock(side_effect=RuntimeError("docker cp failed"))
+            env_upload_fail.download_file = AsyncMock(side_effect=fake_download)
+            env_upload_fail.exec = AsyncMock(return_value=ExecResult(return_code=0, stdout="x86_64 glibc\n", stderr=""))
+            agent_upload_fail = DshRsiHarborAgent(
+                logs_dir=Path(tmp) / "logs-upload-fail",
+                version="0.3.0-rc.4",
+                runtime_cache_dir=str(cache_dir),
+            )
+            with (
+                patch.object(DeepSeekHarness, "is_requested_version_installed", new=AsyncMock(return_value=False)),
+                patch.object(DeepSeekHarness, "install", new=AsyncMock(return_value=None)) as super_install_upload,
+            ):
+                asyncio.run(agent_upload_fail.install(env_upload_fail))
+                super_install_upload.assert_awaited_once()
+                self.assertEqual(cache_file.read_bytes(), b"repacked-bytes")
+
+            # 2) chmod 644 failure + cleanup OSError -> still falls back cleanly to super().install().
+            env_chmod_fail = create_autospec(BaseEnvironment, instance=True)
+            env_chmod_fail.upload_file = AsyncMock(return_value=None)
+            env_chmod_fail.download_file = AsyncMock(side_effect=fake_download)
+
+            async def chmod_exec_side_effect(*_args: object, **kwargs: object) -> ExecResult:
+                cmd = str(kwargs.get("command", ""))
+                if "chmod 644" in cmd:
+                    raise RuntimeError("chmod failed")
+                if 'rm -rf "$HOME/.local/node"' in cmd or "rm -f /tmp/dsh-runtime-cache.tar.gz" in cmd:
+                    raise OSError("cleanup failed")
+                return ExecResult(return_code=0, stdout="x86_64 glibc\n", stderr="")
+
+            env_chmod_fail.exec = AsyncMock(side_effect=chmod_exec_side_effect)
+            agent_chmod_fail = DshRsiHarborAgent(
+                logs_dir=Path(tmp) / "logs-chmod-fail",
+                version="0.3.0-rc.4",
+                runtime_cache_dir=str(cache_dir),
+            )
+            with (
+                patch.object(DeepSeekHarness, "is_requested_version_installed", new=AsyncMock(return_value=False)),
+                patch.object(DeepSeekHarness, "install", new=AsyncMock(return_value=None)) as super_install_chmod,
+            ):
+                asyncio.run(agent_chmod_fail.install(env_chmod_fail))
+                super_install_chmod.assert_awaited_once()
+
+            # 3) _probe_container_platform failure -> skips cache and runs super().install().
+            env_probe_fail = create_autospec(BaseEnvironment, instance=True)
+            env_probe_fail.upload_file = AsyncMock(return_value=None)
+            env_probe_fail.exec = AsyncMock(side_effect=RuntimeError("probe failed"))
+            agent_probe_fail = DshRsiHarborAgent(
+                logs_dir=Path(tmp) / "logs-probe-fail",
+                version="0.3.0-rc.4",
+                runtime_cache_dir=str(cache_dir),
+            )
+            with (
+                patch.object(DeepSeekHarness, "is_requested_version_installed", new=AsyncMock(return_value=False)),
+                patch.object(DeepSeekHarness, "install", new=AsyncMock(return_value=None)) as super_install_probe,
+            ):
+                asyncio.run(agent_probe_fail.install(env_probe_fail))
+                super_install_probe.assert_awaited_once()
+                env_probe_fail.upload_file.assert_not_awaited()
+
 
 
 if __name__ == "__main__":

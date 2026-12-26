@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -422,7 +422,7 @@ writeFileSync(join(trialDir, 'result.json'), JSON.stringify({
 `, 'utf8')
     chmodSync(stubBin, 0o755)
 
-    const out = execFileSync(
+    const res = spawnSync(
       process.execPath,
       [
         '--disable-warning=ExperimentalWarning',
@@ -445,6 +445,38 @@ writeFileSync(join(trialDir, 'result.json'), JSON.stringify({
         }
       }
     )
+    assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`)
+    const out = res.stdout
+    const stderrText = res.stderr || ''
+    assert.equal((stderrText.match(/\[tbench\] start /g) ?? []).length, 8, `expected 8 start lines on stderr, got:\n${stderrText}`)
+    assert.equal((stderrText.match(/\[tbench\] done {2}/g) ?? []).length, 8, `expected 8 done lines on stderr, got:\n${stderrText}`)
+
+    const quietRes = spawnSync(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        'scripts/run.mjs',
+        'tbench-smoke',
+        '--live',
+        '--tasks-dir', tasksDir,
+        '--harbor-bin', stubBin,
+        '--model', 'deepseek-flash',
+        '--run-id', 'stub-e2e-quiet',
+        '--json'
+      ],
+      {
+        cwd: DEMO_ROOT,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          DSH_DEMO_HOME: tmpHome,
+          DSH_TBENCH_QUIET: '1',
+          DEEPSEEK_API_KEY: 'sk-stub-not-sent-anywhere'
+        }
+      }
+    )
+    assert.equal(quietRes.status, 0, `expected quiet run exit 0, got ${quietRes.status}: ${quietRes.stderr}`)
+    assert.equal((quietRes.stderr || '').includes('[tbench]'), false, `expected no [tbench] lines with DSH_TBENCH_QUIET=1, got:\n${quietRes.stderr}`)
 
     const summary = JSON.parse(out)
     assert.equal(summary.dataset, 'terminal-bench')
@@ -842,3 +874,18 @@ writeFileSync(join(trialDir, 'result.json'), JSON.stringify({ task_name: 'termin
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('spawnBinAsync resolves ETIMEDOUT promptly even when a grandchild inherits stdio pipes', async () => {
+  const { spawnBinAsync } = await import('../scripts/lib/proc.mjs')
+  const script = `
+    import { spawn } from 'node:child_process'
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit' })
+    setTimeout(() => {}, 3000)
+  `
+  const started = Date.now()
+  const res = await spawnBinAsync(process.execPath, ['--input-type=module', '-e', script], { timeout: 200 })
+  const elapsed = Date.now() - started
+  assert.equal(res.error?.code, 'ETIMEDOUT')
+  assert.ok(elapsed < 2500, `expected prompt timeout resolution, took ${elapsed}ms`)
+})
+

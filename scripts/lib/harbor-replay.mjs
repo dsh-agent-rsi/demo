@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   HARBOR_INTEGRATION_DIR,
@@ -639,6 +639,21 @@ export function redactText(text, extraSecrets = []) {
   return out
 }
 
+function emitProgressLine(line, env = process.env) {
+  if (env.DSH_TBENCH_QUIET === '1' || env.DSH_TBENCH_QUIET === 'true') return
+  const progressFile = env.DSH_TBENCH_PROGRESS_FILE?.trim()
+  if (progressFile) {
+    try {
+      mkdirSync(dirname(progressFile), { recursive: true })
+      appendFileSync(progressFile, line, 'utf8')
+      return
+    } catch {
+      // Fall back to stderr if progress file cannot be written; never abort a trial.
+    }
+  }
+  process.stderr.write(line)
+}
+
 export function projectDiagnosticEvents(events, {
   detail = 'summary',
   stepRange = null,
@@ -785,7 +800,6 @@ function runSingleHarborArm({
     ensureDemoRootMarker(effectiveHome ?? resolveRuntimeRoot())
     mkdirSync(runtimeCacheDir, { recursive: true })
   }
-  const quietProgress = env.DSH_TBENCH_QUIET === '1' || env.DSH_TBENCH_QUIET === 'true'
 
   const agentKwargs = [
     `version=${dshVersion}`,
@@ -842,9 +856,7 @@ function runSingleHarborArm({
     PYTHONPATH: pythonPathEntries.join(process.platform === 'win32' ? ';' : ':')
   }
 
-  if (!quietProgress) {
-    process.stderr.write(`[tbench] start task=${taskId} arm=${armName} model=${modelSpec} maxSteps=${maxSteps}\n`)
-  }
+  emitProgressLine(`[tbench] start task=${taskId} arm=${armName} model=${modelSpec} maxSteps=${maxSteps}\n`, env)
   const startedAt = Date.now()
   const procTimeoutMs = (agentTimeoutSec + verifierTimeoutSec + 600) * 1000
   const res = spawnBin(harborInv.bin, harborArgs, {
@@ -897,13 +909,12 @@ function runSingleHarborArm({
     ...rawClassification,
     reason: redactText(rawClassification.reason, runtimeSecrets)
   }
-  if (!quietProgress) {
-    process.stderr.write(
-      `[tbench] done  task=${taskId} arm=${armName} status=${classification.armStatus} ` +
-      `category=${classification.failureCategory} score=${classification.primaryScore ?? 'null'} ` +
-      `steps=${dshMetrics.steps} duration=${(durationMs / 1000).toFixed(1)}s\n`
-    )
-  }
+  emitProgressLine(
+    `[tbench] done  task=${taskId} arm=${armName} status=${classification.armStatus} ` +
+    `category=${classification.failureCategory} score=${classification.primaryScore ?? 'null'} ` +
+    `steps=${dshMetrics.steps} duration=${(durationMs / 1000).toFixed(1)}s\n`,
+    env
+  )
 
   const armId = `tb41-arm-${randomUUID()}`
   const storeDir = request.store || resolve(resolveRuntimeRoot(), 'runs', 'tbench-store')

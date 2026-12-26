@@ -16,9 +16,11 @@ missing from the upstream adapter:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
+import subprocess
 import uuid
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
@@ -94,6 +96,11 @@ class DshRsiHarnessOptions(DeepSeekHarnessOptions):
 _SAFE_CACHE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _REMOTE_CACHE_TARBALL = "/tmp/dsh-runtime-cache.tar.gz"
 _REMOTE_PACK_TARBALL = "/tmp/dsh-runtime-pack.tar.gz"
+_CACHE_RECOVERABLE_ERRORS: tuple[type[Exception], ...] = (
+    OSError,
+    RuntimeError,
+    subprocess.SubprocessError,
+)
 
 
 def build_runtime_cache_filename(version: str | None, arch: str, libc: str) -> str | None:
@@ -273,29 +280,45 @@ class DshRsiHarborAgent(DeepSeekHarness):
         environment: BaseEnvironment,
         cache_file: Path,
     ) -> bool:
-        await environment.upload_file(cache_file, _REMOTE_CACHE_TARBALL)
-        await self.exec_as_root(
-            environment,
-            command=f"chmod 644 {shlex.quote(_REMOTE_CACHE_TARBALL)}",
-        )
         extract_cmd = (
             'set -e; '
             'mkdir -p "$HOME/.local/node" && '
-            f'tar -xzf {shlex.quote(_REMOTE_CACHE_TARBALL)} -C "$HOME/.local/node" && '
-            f'rm -f {shlex.quote(_REMOTE_CACHE_TARBALL)}'
+            f'tar -xzf {shlex.quote(_REMOTE_CACHE_TARBALL)} -C "$HOME/.local/node"'
         )
+        attempted_upload = False
         try:
+            if not cache_file.is_file():
+                return False
+            attempted_upload = True
+            await environment.upload_file(cache_file, _REMOTE_CACHE_TARBALL)
+            await self.exec_as_root(
+                environment,
+                command=f"chmod 644 {shlex.quote(_REMOTE_CACHE_TARBALL)}",
+            )
             await self.exec_as_agent(environment, command=extract_cmd)
             if await self.is_requested_version_installed(environment):
                 self.logger.info("Restored cached DSH runtime from %s", cache_file)
                 return True
-        except (OSError, RuntimeError) as exc:
+        except _CACHE_RECOVERABLE_ERRORS as exc:
             self.logger.warning("Cached DSH runtime restore failed (%s); falling back to clean install", exc)
+        finally:
+            if attempted_upload:
+                try:
+                    await self.exec_as_root(
+                        environment,
+                        command=f"rm -f {shlex.quote(_REMOTE_CACHE_TARBALL)}",
+                    )
+                except _CACHE_RECOVERABLE_ERRORS as cleanup_exc:
+                    self.logger.debug("Best-effort cleanup of %s failed: %s", _REMOTE_CACHE_TARBALL, cleanup_exc)
 
-        await self.exec_as_agent(
-            environment,
-            command=f'rm -rf "$HOME/.local/node" {shlex.quote(_REMOTE_CACHE_TARBALL)}',
-        )
+        if attempted_upload:
+            try:
+                await self.exec_as_agent(
+                    environment,
+                    command='rm -rf "$HOME/.local/node"',
+                )
+            except _CACHE_RECOVERABLE_ERRORS as cleanup_exc:
+                self.logger.debug("Best-effort cleanup of $HOME/.local/node failed: %s", cleanup_exc)
         return False
 
     async def _save_runtime_cache(
@@ -317,9 +340,9 @@ class DshRsiHarborAgent(DeepSeekHarness):
             await environment.download_file(_REMOTE_PACK_TARBALL, tmp_host_file)
             os.replace(tmp_host_file, cache_file)
             self.logger.info("Saved DSH runtime cache to %s", cache_file)
-        except (OSError, RuntimeError) as exc:
+        except _CACHE_RECOVERABLE_ERRORS as exc:
             self.logger.warning("Failed to save DSH runtime cache to %s: %s", cache_file, exc)
-            if tmp_host_file.exists():
+            with contextlib.suppress(OSError):
                 tmp_host_file.unlink(missing_ok=True)
         finally:
             try:
@@ -327,7 +350,7 @@ class DshRsiHarborAgent(DeepSeekHarness):
                     environment,
                     command=f"rm -f {shlex.quote(_REMOTE_PACK_TARBALL)}",
                 )
-            except (OSError, RuntimeError) as cleanup_exc:
+            except _CACHE_RECOVERABLE_ERRORS as cleanup_exc:
                 self.logger.debug("Best-effort cleanup of %s failed: %s", _REMOTE_PACK_TARBALL, cleanup_exc)
 
     @override
@@ -339,14 +362,18 @@ class DshRsiHarborAgent(DeepSeekHarness):
             await super().install(environment)
             return
 
-        platform = await self._probe_container_platform(environment)
+        try:
+            platform = await self._probe_container_platform(environment)
+        except _CACHE_RECOVERABLE_ERRORS as exc:
+            self.logger.warning("Container platform probe failed (%s); skipping DSH runtime cache", exc)
+            platform = None
         cache_filename = build_runtime_cache_filename(self._version, platform[0], platform[1]) if platform else None
         if cache_filename is None:
             await super().install(environment)
             return
 
         cache_file = Path(cache_dir_raw) / cache_filename
-        if cache_file.is_file() and await self._try_restore_runtime_cache(environment, cache_file):
+        if await self._try_restore_runtime_cache(environment, cache_file):
             return
 
         await super().install(environment)
