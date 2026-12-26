@@ -65,12 +65,12 @@ Usage:
 Commands:
   offline           Zero-cost MiniShop toolchain verification (simulated model over real SQLite DB)
   quick             Minimal 12-execution live MiniShop RSI experiment (preview by default; pass --live)
-  minimal           Full MiniShop live RSI experiment using built-in L1 proposer (preview by default; pass --live)
-  autonomous        Autonomous L2 live MiniShop RSI experiment using external CLI proposer (preview by default; pass --live)
+  minimal           Full MiniShop live RSI experiment using built-in Preset Selection proposer (preview by default; pass --live)
+  autonomous        Autonomous live MiniShop RSI experiment using external CLI Dynamic Prompt Synthesis proposer (preview by default; pass --live)
   tbench-fetch      Download pinned Terminal-Bench v4.1.0 tasks via sparse-checkout into Host Vault
   tbench-smoke      Terminal-Bench v4.1.0 P0 smoke experiment (Fresh Episode via Harbor Docker; preview by default; pass --live)
   tbench-quick      Terminal-Bench v4.1.0 P1 quick experiment (6/3/3 stratified split; alias for tbench-smoke --preset quick)
-  tbench-autonomous Terminal-Bench v4.1.0 autonomous L2 experiment (Fresh Episode via Harbor Docker; preview by default; pass --live)
+  tbench-autonomous Terminal-Bench v4.1.0 autonomous Dynamic Prompt Synthesis experiment (Fresh Episode via Harbor Docker; preview by default; pass --live)
   report            Show paths and summary of the most recent experiment run
   export            Copy a run archive and portable relative-link reports to a persistent directory
   doctor            Layered readiness check (pass --dataset terminal-bench [--verify-oracle] for TB v4.1.0)
@@ -425,8 +425,8 @@ function summarizeRun({
     simulated,
     ...(extraMeta && extraMeta),
     optimizationLevel: isAutonomous
-      ? 'L2 (dynamic prompt generation via external CLI)'
-      : 'L1 (preset selection & automated evaluation)',
+      ? 'Dynamic Prompt Synthesis (external CLI; canonical L1)'
+      : 'Preset Selection (automated evaluation; canonical L1 starter)',
     seed,
     finishedAt: new Date().toISOString(),
     stopReason: state.stopReason ?? 'completed',
@@ -491,7 +491,7 @@ function printSummaryProgress({ jsonMode, state, tasks, failureCategories, holdo
     }
   }
 
-  logStep(false, 4, 6, 'Proposing improvements (L1 presets)')
+  logStep(false, 4, 6, 'Proposing improvements (Preset Selection; canonical L1 starter)')
   if (nonSeed.length === 0) {
     logDetail(false, 'No candidate proposals generated.')
   } else {
@@ -601,6 +601,7 @@ async function runOffline(opts) {
     MINISHOP_DB: envInfo.db.path,
     MINISHOP_DB_SHA256: envInfo.db.sha256,
     DSH_DEMO_OFFLINE_SCENARIO: scenario,
+    ...(!process.env.DSH_RSI_QUOTA_REGISTRY && { DSH_RSI_QUOTA_REGISTRY: join(runDir, 'quota-registry.json') }),
     ...(!opts.stopOnPerfect && { DSH_DEMO_STOP_ON_PERFECT: '0' })
   }
 

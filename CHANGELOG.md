@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Sanitized real cloud reference archive `examples/tbench-smoke-p0-30s/` (from `p0-smoke-30s` live `deepseek-flash` execution on 2026-12-26) and `tbench-progress.log` export support in `npm run export`.
 
 ### Changed
+- Clarified **Operation Surfaces** (`Preset Selection`, `Dynamic Prompt Synthesis`, `Structural Cordis Patch`) in `README.md`, `README.zh-CN.md`, and `AGENTS.md` to eliminate numbering conflicts with the website's canonical RSI Research Levels (`L1` Harness Optimization, `L2` Autonomous Agent Architecture Design, `L3` Recursive Meta-Improvement).
+- Isolated `DSH_RSI_QUOTA_REGISTRY` per run inside `.demo/runs/offline/<runId>/quota-registry.json` for simulated `npm run offline` runs when unset, preventing cross-scenario quota collisions and keeping host `~/.dsh` untouched.
 - `proposers/external.mjs` strips `DSH_TBENCH_*`, `DSH_DEMO_HOME`, `DSH_REPLAY_BIN`, `DSH_EVAL_BIN`, and `DSH_READER_BIN` from child environments and tailors optimizer prompt boundaries for `dataset: "terminal-bench"` (exposing only `<runDir>/public-search-tasks/`).
 - `scripts/lib/progress.mjs` renders explicit `fresh_episode` / `harbor-docker` badges, public benchmark contamination disclosures, `Holdout Verification (Fresh Episode)` labels, `evaluate=... (fresh_episode)` (omitting inapplicable `record`), and offline `Scenario` metadata.
 - `scripts/lib/preflight-check.mjs` also flags Terminal-Bench verifier path references (`/logs/verifier`, `reward.json|txt`, `test_outputs.py`).

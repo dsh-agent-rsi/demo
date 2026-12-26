@@ -72,7 +72,7 @@ export function renderSummaryMarkdown(summary, { baseDir = null } = {}) {
     `- **Generated at**: ${summary.finishedAt}`,
     `- **Mode**: \`${summary.mode}\`${summary.simulated ? ' (simulated offline model against real SQLite DB)' : (isTbench ? ' (live Harbor Docker Fresh-Episode execution)' : ' (live DSH execution)')}`,
     ...(summary.scenario ? [`- **Scenario**: \`${summary.scenario}\``] : []),
-    `- **Optimization level**: ${summary.optimizationLevel ?? 'L1 (preset selection)'}`,
+    `- **Optimization level**: ${summary.optimizationLevel ?? 'Preset Selection (canonical L1 starter)'}`,
     datasetLine,
     integrityLine,
     `- **Stop reason**: \`${summary.stopReason}\``,
@@ -331,7 +331,7 @@ export function renderSummaryHtml(summary, { baseDir = null } = {}) {
     <strong> ${escapeHtml(summary.headline)}</strong>
     <div class="muted">
       ${summary.runId ? `Run ID: <code>${escapeHtml(summary.runId)}</code> · ` : ''}Generated: ${escapeHtml(summary.finishedAt)} · ${isTbench ? '' : `Seed: <code>${escapeHtml(summary.seed)}</code> · `}
-      Level: <code>${escapeHtml(summary.optimizationLevel ?? 'L1 (preset selection)')}</code> ·
+      Level: <code>${escapeHtml(summary.optimizationLevel ?? 'Preset Selection (canonical L1 starter)')}</code> ·
       Mode: <code>${escapeHtml(summary.mode)}</code>${summary.simulated ? ' (simulated offline model against real SQLite)' : (isTbench ? ' (live Harbor Docker Fresh-Episode execution)' : ' (live DSH execution)')} ·
       ${summary.scenario ? `Scenario: <code>${escapeHtml(summary.scenario)}</code> · ` : ''}
       Validation passed: <code>${escapeHtml(valPassed.length > 0 ? valPassed.join(', ') : 'none')}</code> ·

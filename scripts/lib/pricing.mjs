@@ -169,8 +169,8 @@ export function buildDryRunPlan({
     mode,
     quick,
     optimizationLevel: mode === 'autonomous'
-      ? 'L2 (dynamic prompt generation via external CLI)'
-      : 'L1 (preset selection & automated evaluation)',
+      ? 'Dynamic Prompt Synthesis (external CLI; canonical L1)'
+      : 'Preset Selection (automated evaluation; canonical L1 starter)',
     canaryEnabled: effectiveCanary > 0,
     canaryTaskCount: effectiveCanary,
     canaryReusedInFull,

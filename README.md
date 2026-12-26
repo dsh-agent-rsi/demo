@@ -25,17 +25,17 @@ Requires **Node.js >= 22** (built-in `node:sqlite`, zero native C++ build steps)
 | Mode | Model calls | Worst-case arms | Cost | Goal |
 | --- | --- | --- | --- | --- |
 | `offline` | Simulated model executing real SQL against MiniShop SQLite | — | Free | Verify the entire `orchestrator → eval → reader` loop with zero API keys |
-| `quick` | Real `dsh` model + built-in L1 proposer (`2/1/1` split, 1 candidate) | **12** | Lowest (~78% fewer runs) | First low-cost end-to-end live RSI experiment |
-| `minimal` | Real `dsh` model + built-in L1 proposer (`6/3/3` split, 2 candidates, **Canary**) | **54** | Low | Full MiniShop live RSI experiment |
-| `autonomous` | Real `dsh` model + external CLI L2 optimizer (`6/3/3` split, **Canary**) | **126** | Controlled | Autonomous dynamic prompt optimization loop |
+| `quick` | Real `dsh` model + built-in **Preset Selection** proposer (`2/1/1` split, 1 candidate) | **12** | Lowest (~78% fewer runs) | First low-cost end-to-end live RSI experiment |
+| `minimal` | Real `dsh` model + built-in **Preset Selection** proposer (`6/3/3` split, 2 candidates, **Canary**) | **54** | Low | Full MiniShop live RSI experiment |
+| `autonomous` | Real `dsh` model + external CLI **Dynamic Prompt Synthesis** optimizer (`6/3/3` split, **Canary**) | **126** | Controlled | Autonomous dynamic prompt optimization loop |
 
 ### Terminal-Bench `v4.1.0` (Fresh-Episode Docker via Harbor)
 
 | Mode | Preset / Split | Execution Mode | Worst-case arms | Goal |
 | --- | --- | --- | --- | --- |
-| `tbench-smoke` | `smoke` (`2/1/1`: `bun-sourcemap-leak`, `session-window-debug` / `risk-scorer-replay` / `mvcc-lsm-compaction`) | `fresh_episode` (`harbor-docker`) | **8** (`0` record arms) | P0 end-to-end real-task verification with built-in L1 presets (`repro-first`, `verify-artifacts`) |
+| `tbench-smoke` | `smoke` (`2/1/1`: `bun-sourcemap-leak`, `session-window-debug` / `risk-scorer-replay` / `mvcc-lsm-compaction`) | `fresh_episode` (`harbor-docker`) | **8** (`0` record arms) | P0 end-to-end real-task verification with built-in **Preset Selection** (`repro-first`, `verify-artifacts`) |
 | `tbench-quick` | `quick` (`6/3/3`: 12 stratified single-service CPU tasks across Software, ML, and Operations) | `fresh_episode` (`harbor-docker`) | **24** (`0` record arms) | P1 mixed-difficulty real RSI demo (triggers both improvement & regression gates) |
-| `tbench-autonomous` | `smoke` (`2/1/1`) or `--preset quick` (`6/3/3`) | `fresh_episode` (`harbor-docker`) | **14** (`smoke`) | External CLI L2 autonomous prompt research on isolated Search-only instructions |
+| `tbench-autonomous` | `smoke` (`2/1/1`) or `--preset quick` (`6/3/3`) | `fresh_episode` (`harbor-docker`) | **14** (`smoke`) | External CLI **Dynamic Prompt Synthesis** on isolated Search-only instructions |
 
 > **Fresh Episode vs. Checkpoint Replay**: Terminal-Bench executes each arm from a fresh Docker container (`executionMode: "fresh_episode"`, `validity: "fresh_episode"`, `replay: "fresh_episode"`, `0` record arms) rather than forking a recorded Git checkpoint. All reports and artifacts explicitly disclose this distinction instead of disguising Fresh-Episode runs as checkpoint forks.
 
@@ -45,15 +45,19 @@ Requires **Node.js >= 22** (built-in `node:sqlite`, zero native C++ build steps)
 | --- | --- | --- | --- |
 | **1. Zero-Cost Gate Suite** | `npm run offline` + `--scenario overfit / maintained / regression` | **\$0** | All 4 core RSI outcomes (`improved`, `overfit` blocked at Validation, `maintained` Occam tie-break `seed_preferred_over_admitted`, `regression` blocked by `maxRegressions: 0`) |
 | **2. Live Checkpoint Replay** | `npm run quick -- --live ...` (and `--no-early-stop`) | ~\$0.02 | Real same-checkpoint fork, `models.aligned` check, honest tie / efficiency Pareto optimization |
-| **3. Real Docker Engineering** | `npm run tbench:smoke -- --live ...` → `tbench:quick` / `tbench:autonomous` | \$0.24–\$2.00 | Fresh-Episode Harbor containers, DSH runtime caching (160.8s → 15.9s setup), live progress stream, zero-pass rejection, and autonomous L2 RSI |
+| **3. Real Docker Engineering** | `npm run tbench:smoke -- --live ...` → `tbench:quick` / `tbench:autonomous` | \$0.24–\$2.00 | Fresh-Episode Harbor containers, DSH runtime caching (160.8s → 15.9s setup), live progress stream, zero-pass rejection, and autonomous Dynamic Prompt Synthesis |
 
-## Research Capability Levels (L1 / L2 / L3)
+## Demo Operation Surfaces vs. Canonical RSI Levels
 
-| Level | Capability | Status in `demo` |
-| --- | --- | --- |
-| **L1** | Automated evaluation & selection over built-in preset strategies | Implemented (`offline`, `quick`, `minimal`, `tbench-smoke`, `tbench-quick`) |
-| **L2** | Dynamic prompt generation from failure feedback via external CLI agent | Supported via `autonomous` and `tbench-autonomous` (`--proposer-cmd` / `DSH_DEMO_PROPOSER_CMD`) |
-| **L3** | Autonomous editing of Harness structure, tools, and multi-agent policies | Cordis `patch` + `files` injection supported in `DshRsiHarborAgent` (with protected ID deny list); autonomous L3 proposer search remains outside starter demo presets |
+To avoid conflating `demo` starter presets with the ecosystem's canonical [RSI Research Levels](https://dsh-agent-rsi.github.io/introduction/design-philosophy.html#_5-open-ended-self-improvement) (`L1` Harness Optimization, `L2` Autonomous Agent Architecture Design, `L3` Recursive Meta-Improvement), `demo` distinguishes concrete **Operation Surfaces**:
+
+| Operation Surface | What Changes | Canonical RSI Level | Status in `demo` |
+| --- | --- | --- | --- |
+| **Preset Selection** | Automated evaluation & selection over built-in prompt presets | **L1** (Harness Optimization — starter subset) | Implemented (`offline`, `quick`, `minimal`, `tbench-smoke`, `tbench-quick`) |
+| **Dynamic Prompt Synthesis** | Dynamic prompt generation from failure feedback via external CLI agent | **L1** (Harness Optimization — prompt synthesis) | Supported via `autonomous` and `tbench-autonomous` (`--proposer-cmd` / `DSH_DEMO_PROPOSER_CMD`) |
+| **Structural Cordis Patch** | Editing Harness structure, tools, and multi-agent policies (`patch` + `files`) | **L1 → L2** (Architecture Design surface) | Injection supported in `DshRsiHarborAgent` (protected ID deny list); autonomous structural search remains outside starter demo presets |
+
+*(Canonical **L3 — Recursive Meta-Improvement**, where a research policy modifies and improves its own successor research policy, is outside `demo` starter presets.)*
 
 ## Quick Start (MiniShop)
 
@@ -86,7 +90,7 @@ npm run quick -- --live --account --max-total-model-calls 60
 # 5. Full MiniShop live experiment with explicit soft USD cost guard
 npm run minimal -- --live --account --max-cost-usd 0.50
 
-# 6. Autonomous L2 optimization with an external CLI proposer
+# 6. Dynamic Prompt Synthesis with an external CLI proposer (canonical L1)
 # DSH_DEMO_PROPOSER_CMD="claude -p" npm run autonomous -- --live --account --max-total-model-calls 300
 
 # 7. Inspect latest report (per-run under .demo/runs/<mode>/<runId>/), export portable copy, or safely reset .demo/
@@ -119,7 +123,7 @@ npm run tbench:quick -- --model deepseek-flash
 DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00
 # Optional flags: --dsh-version 0.3.0-rc.4, --skip-install (pre-baked image), --base-url http://..., --api-key-name CUSTOM_KEY
 
-# 6. Live autonomous L2 prompt search on Terminal-Bench (Research Agent only sees public-search-tasks/)
+# 6. Live Dynamic Prompt Synthesis on Terminal-Bench (canonical L1; Research Agent only sees public-search-tasks/)
 DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00
 ```
 
@@ -195,11 +199,11 @@ Runtime directories initialized by `@dsh-agent-rsi/demo` contain a `.dsh-demo-ro
 | `npm run offline` | Free end-to-end MiniShop RSI verification (real SQLite + real `eval`/`reader`/`orchestrator`) |
 | `npm run quick` | Preview 12-execution MiniShop `quick` plan; add `-- --live` to run |
 | `npm run minimal` | Preview full `6/3/3` MiniShop plan with Canary screening; add `-- --live` to run |
-| `npm run autonomous` | Preview external CLI L2 MiniShop plan; add `-- --live` (`DSH_DEMO_PROPOSER_CMD`) to run |
+| `npm run autonomous` | Preview external CLI Dynamic Prompt Synthesis MiniShop plan; add `-- --live` (`DSH_DEMO_PROPOSER_CMD`) to run |
 | `npm run tbench:fetch` | Sparse-checkout pinned Terminal-Bench `v4.1.0` tasks into Host Vault (`0700`) and verify SHA-256 |
 | `npm run tbench:doctor` | Check Docker, Harbor CLI/`uvx`, Vault integrity, API key policy; add `-- --verify-oracle [--task <ID>]` for zero-API-cost Oracle/NOP check |
 | `npm run tbench:smoke` | Preview Fresh-Episode Terminal-Bench `2/1/1` plan; add `-- --live` with API key or `--base-url` to run |
-| `npm run tbench:autonomous` | Preview external CLI L2 Terminal-Bench plan; add `-- --live` (`DSH_DEMO_PROPOSER_CMD`) to run |
+| `npm run tbench:autonomous` | Preview external CLI Dynamic Prompt Synthesis Terminal-Bench plan; add `-- --live` (`DSH_DEMO_PROPOSER_CMD`) to run |
 | `npm run report` | Display `Run ID`, verdict (`search`/`validation`/`holdout`), selection/skip reasons, models, telemetry, integrity, and relative report paths |
 | `npm run export -- --out <DIR>` | Copy a run's `reports/`, `archive/` (excluding `wt/`), and metadata with portable relative links (`--mode`, `--run-id`, `--force`) |
 | `npm run reset` | Marker-verified safe cleanup of known demo artifacts |

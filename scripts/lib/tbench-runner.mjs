@@ -116,7 +116,9 @@ export function buildTbenchDryRunPlan({ mode, presetName = 'smoke', opts = {} })
     preset: presetName,
     executionMode: EXECUTION_MODE,
     environmentBackend: opts.envBackend ? `harbor-${opts.envBackend}` : manifest.environmentBackend,
-    optimizationLevel: isAutonomous ? 'L2 (dynamic prompt generation via external CLI)' : 'L1 (built-in Terminal-Bench presets)',
+    optimizationLevel: isAutonomous
+      ? 'Dynamic Prompt Synthesis (external CLI; canonical L1)'
+      : 'Preset Selection (built-in Terminal-Bench presets; canonical L1 starter)',
     dshVersion,
     model,
     repeats,

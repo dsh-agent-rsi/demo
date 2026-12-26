@@ -441,6 +441,7 @@ writeFileSync(join(trialDir, 'result.json'), JSON.stringify({
         env: {
           ...process.env,
           DSH_DEMO_HOME: tmpHome,
+          DSH_RSI_QUOTA_REGISTRY: join(tmpHome, 'quota-registry-e2e.json'),
           DEEPSEEK_API_KEY: 'sk-stub-not-sent-anywhere'
         }
       }
@@ -470,6 +471,7 @@ writeFileSync(join(trialDir, 'result.json'), JSON.stringify({
         env: {
           ...process.env,
           DSH_DEMO_HOME: tmpHome,
+          DSH_RSI_QUOTA_REGISTRY: join(tmpHome, 'quota-registry-quiet.json'),
           DSH_TBENCH_QUIET: '1',
           DEEPSEEK_API_KEY: 'sk-stub-not-sent-anywhere'
         }

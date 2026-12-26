@@ -455,7 +455,10 @@ test('regression: budget loop evaluates both candidates at 108/10, 132/10, and 1
         repeats: 1,
         maxSteps: 6,
         maxReplayCalls,
-        toolEnv
+        toolEnv: {
+          ...toolEnv,
+          DSH_RSI_QUOTA_REGISTRY: join(caseDir, 'quota-registry.json')
+        }
       })
       return { res, archiveDir }
     }

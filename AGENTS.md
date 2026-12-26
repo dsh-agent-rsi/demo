@@ -51,15 +51,15 @@ using the four core `@dsh-agent-rsi/*` CLIs (`replay`, `eval`, `reader`, `orches
 
 4. **Run live RSI only when explicitly requested and budgeted (requires `--live`)**:
    *(Optional flags: `--run-id <ID>` to label a run under `.demo/runs/<mode>/<runId>/`, and `--no-early-stop` to keep optimizing for efficiency after a 100% Search pass rate.)*
-   - MiniShop Quick mode (12 max executions, L1 preset selection):
+   - MiniShop Quick mode (12 max executions, Preset Selection — canonical L1 starter):
      ```bash
      npm run quick -- --live --account --max-total-model-calls 60 --json
      ```
-   - MiniShop Minimal mode (54 max executions, Canary enabled, L1 preset selection):
+   - MiniShop Minimal mode (54 max executions, Canary enabled, Preset Selection — canonical L1 starter):
      ```bash
      npm run minimal -- --live --account --max-cost-usd 0.50 --json
      ```
-   - MiniShop Autonomous mode (L2 dynamic prompt generation via external CLI in isolated temp cwd):
+   - MiniShop Autonomous mode (Dynamic Prompt Synthesis via external CLI in isolated temp cwd — canonical L1):
      ```bash
      DSH_DEMO_PROPOSER_CMD="<cmd>" npm run autonomous -- --live --account --max-total-model-calls 300 --json
      ```
@@ -71,7 +71,7 @@ using the four core `@dsh-agent-rsi/*` CLIs (`replay`, `eval`, `reader`, `orches
      ```bash
      DEEPSEEK_API_KEY="sk-..." npm run tbench:quick -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 720 --max-cost-usd 2.00 --json
      ```
-   - Terminal-Bench Autonomous mode (L2 external CLI seeing only `<runDir>/public-search-tasks/`):
+   - Terminal-Bench Autonomous mode (Dynamic Prompt Synthesis external CLI seeing only `<runDir>/public-search-tasks/` — canonical L1):
      ```bash
      DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00 --json
      ```
@@ -100,4 +100,4 @@ using the four core `@dsh-agent-rsi/*` CLIs (`replay`, `eval`, `reader`, `orches
 - **Do NOT modify `evaluators/*`, `datasets/minishop/*`, `datasets/terminal-bench/*`, or `.demo/runs/*/*/archive/candidates/*/harness/*`** during an active campaign — `freezeEvalSpecs` and `verifyHarnessSnapshot` fail closed.
 - **Do NOT bypass `harness/tools/readonly-sql.mjs`**, `--permission-mode read-only`, `readonly-workspace`, or `DshRsiHarborAgent` protected Cordis patch IDs (`llm-pi-ai`, `agent-default-model`, `dsh-rsi-harness-injector`).
 - **Note**: `dsh-replay record` ignores `--max-steps`; `--max-steps` applies to MiniShop `compare`/`run` branches and Terminal-Bench `dsh_rsi_cordis_plugin` arms.
-- **Note on optimization tiers**: `offline`/`quick`/`minimal`/`tbench-smoke` are **L1** (preset selection). `autonomous`/`tbench-autonomous` target **L2** (dynamic prompt generation). `DshRsiHarborAgent` also supports safe L3 Cordis `patch`/`files` injection for future research, though autonomous L3 search is outside starter demo presets.
+- **Note on operation surfaces vs. canonical RSI levels**: `offline`/`quick`/`minimal`/`tbench-smoke`/`tbench-quick` use **Preset Selection** (canonical **L1** starter). `autonomous`/`tbench-autonomous` use **Dynamic Prompt Synthesis** (canonical **L1**). `DshRsiHarborAgent` also supports safe **Structural Cordis Patch** (`patch`/`files` injection — canonical **L1 → L2** surface), though autonomous structural search and canonical **L3** (recursive meta-improvement) remain outside starter demo presets.

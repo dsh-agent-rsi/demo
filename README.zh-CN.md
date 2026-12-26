@@ -25,17 +25,17 @@
 | 模式 | 模型调用 | 最大执行臂数 | 成本 | 目标 |
 | --- | --- | --- | --- | --- |
 | `offline` | 模拟模型（对真实 SQLite 执行查询） | — | 免费 | 无 API Key 验证完整 `orchestrator → eval → reader` 工具链 |
-| `quick` | 真实 `dsh` 模型 + 内置 L1 优化器（`2/1/1`，1 候选） | **12** | 最低（减少约 78% 任务） | 第一次低成本真实闭环体验 |
-| `minimal` | 真实 `dsh` 模型 + 内置 L1 优化器（`6/3/3`，2 候选，**Canary**） | **54** | 较低 | 完整 MiniShop 真实实验 |
-| `autonomous` | 真实 `dsh` 模型 + 外部 CLI L2 优化器（`6/3/3`，**Canary**） | **126** | 可控 | 自主动态优化 Prompt 实验 |
+| `quick` | 真实 `dsh` 模型 + 内置**预设选择（Preset Selection）**（`2/1/1`，1 候选） | **12** | 最低（减少约 78% 任务） | 第一次低成本真实闭环体验 |
+| `minimal` | 真实 `dsh` 模型 + 内置**预设选择（Preset Selection）**（`6/3/3`，2 候选，**Canary**） | **54** | 较低 | 完整 MiniShop 真实实验 |
+| `autonomous` | 真实 `dsh` 模型 + 外部 CLI **动态 Prompt 合成（Dynamic Prompt Synthesis）**（`6/3/3`，**Canary**） | **126** | 可控 | 自主动态优化 Prompt 实验 |
 
 ### Terminal-Bench `v4.1.0`（Harbor Fresh-Episode Docker）
 
 | 模式 | 预设与切分 | 执行语义 | 最大执行臂数 | 目标 |
 | --- | --- | --- | --- | --- |
-| `tbench-smoke` | `smoke`（`2/1/1`：`bun-sourcemap-leak`、`session-window-debug` / `risk-scorer-replay` / `mvcc-lsm-compaction`） | `fresh_episode`（`harbor-docker`） | **8**（`0` 录制臂） | P0 真实工程任务闭环验证（内置 L1 策略 `repro-first` / `verify-artifacts`） |
+| `tbench-smoke` | `smoke`（`2/1/1`：`bun-sourcemap-leak`、`session-window-debug` / `risk-scorer-replay` / `mvcc-lsm-compaction`） | `fresh_episode`（`harbor-docker`） | **8**（`0` 录制臂） | P0 真实工程任务闭环验证（内置**预设选择**：`repro-first` / `verify-artifacts`） |
 | `tbench-quick` | `quick`（`6/3/3`：覆盖 Software / ML / Operations 的 12 道单服务轻量 CPU 题） | `fresh_episode`（`harbor-docker`） | **24**（`0` 录制臂） | P1 混合难度真实 RSI 演示（兼顾提升空间与回归门禁） |
-| `tbench-autonomous` | `smoke`（`2/1/1`）或 `--preset quick`（`6/3/3`） | `fresh_episode`（`harbor-docker`） | **14**（`smoke`） | 基于隔离 `public-search-tasks/` 的外部 CLI L2 自主优化实验 |
+| `tbench-autonomous` | `smoke`（`2/1/1`）或 `--preset quick`（`6/3/3`） | `fresh_episode`（`harbor-docker`） | **14**（`smoke`） | 基于隔离 `public-search-tasks/` 的外部 CLI **动态 Prompt 合成** |
 
 > **Fresh Episode 与 Checkpoint Replay 语义区分**：Terminal-Bench 每次执行均在全新 Docker 容器中从头运行（`executionMode: "fresh_episode"`、`validity: "fresh_episode"`、`replay: "fresh_episode"`、`0` 录制臂），不伪造 Checkpoint 分叉复现能力。所有产物与报告均明确标注该差异。
 
@@ -45,15 +45,19 @@
 | --- | --- | --- | --- |
 | **1. 零成本全门禁体验** | `npm run offline` + `--scenario overfit / maintained / regression` | **\$0** | 全部 4 种核心 RSI 判定（`improved`、`overfit` 验证拦截、`maintained` 奥卡姆平局 `seed_preferred_over_admitted`、`regression` 回归门禁 `maxRegressions: 0`） |
 | **2. 真实 Checkpoint Replay** | `npm run quick -- --live ...`（及 `--no-early-stop`） | ~\$0.02 | 同起点分叉、`models.aligned` 模型对齐校验、诚实平局 / 效率帕累托优化 |
-| **3. 真实 Docker 工程任务** | `npm run tbench:smoke -- --live ...` → `tbench:quick` / `tbench:autonomous` | \$0.24–\$2.00 | Fresh-Episode 容器、运行时缓存加速（160.8s → 15.9s）、实时进度流、零通过率拒绝与自主 L2 RSI |
+| **3. 真实 Docker 工程任务** | `npm run tbench:smoke -- --live ...` → `tbench:quick` / `tbench:autonomous` | \$0.24–\$2.00 | Fresh-Episode 容器、运行时缓存加速（160.8s → 15.9s）、实时进度流、零通过率拒绝与自主动态 Prompt 合成 |
 
-## 研究能力分层（L1 / L2 / L3）
+## Demo 操作面与标准 RSI 等级的对应关系
 
-| 层次 | 能力 | 当前状态 |
-| --- | --- | --- |
-| **L1** | 预设策略的自动评估与筛选 | 已实现（`offline` / `quick` / `minimal` / `tbench-smoke` / `tbench-quick`） |
-| **L2** | 基于失败反馈动态生成新 Prompt | 已支持 `autonomous` 与 `tbench-autonomous`（`--proposer-cmd` / `DSH_DEMO_PROPOSER_CMD`） |
-| **L3** | 自主修改 Harness 结构、工具与多代理协作策略 | `DshRsiHarborAgent` 已支持受保护 ID 校验下的 Cordis `patch` 与 `files` 注入；自主 L3 搜索策略暂不在入门预设范围内 |
+为避免将入门 `demo` 的预置操作面与官网标准 [RSI 研究能力等级](https://dsh-agent-rsi.github.io/zh-CN/introduction/design-philosophy.html)（`L1` Harness 优化、`L2` 自主设计 Agent 架构、`L3` 递归改进研究方法）混为一谈，`demo` 使用具体的**操作面（Operation Surfaces）**命名：
+
+| 操作面（Operation Surface） | 变更对象 | 对应标准 RSI 等级 | 当前状态 |
+| --- | --- | --- | --- |
+| **Preset Selection（预设选择）** | 内置预置 Prompt 策略的自动评估与筛选 | **L1**（Harness 优化入门子集） | 已实现（`offline` / `quick` / `minimal` / `tbench-smoke` / `tbench-quick`） |
+| **Dynamic Prompt Synthesis（动态 Prompt 合成）** | 基于失败反馈通过外部 CLI 动态生成新 Prompt | **L1**（Harness 优化 — Prompt 合成） | 已支持 `autonomous` 与 `tbench-autonomous`（`--proposer-cmd` / `DSH_DEMO_PROPOSER_CMD`） |
+| **Structural Cordis Patch（结构化 Cordis 补丁）** | 修改 Harness 结构、工具与多代理协作策略（`patch` + `files`） | **L1 → L2**（架构设计能力面） | `DshRsiHarborAgent` 已支持受保护 ID 校验下的注入；自主结构搜索暂不在入门预设范围内 |
+
+*（标准 **L3 — 递归改进研究方法**，即研究策略修改并产生更强的后继研究策略，不属于 `demo` 入门预设范围。）*
 
 ## 快速开始（MiniShop）
 
@@ -119,7 +123,7 @@ npm run tbench:quick -- --model deepseek-flash
 DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00
 # 可选参数：--dsh-version 0.3.0-rc.4、--skip-install（预烘焙镜像）、--base-url http://...、--api-key-name CUSTOM_KEY
 
-# 6. Terminal-Bench 外部 CLI L2 自主优化（Research Agent 仅能读取 public-search-tasks/）
+# 6. Terminal-Bench 外部 CLI 动态 Prompt 合成（canonical L1；Research Agent 仅能读取 public-search-tasks/）
 DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00
 ```
 
@@ -195,11 +199,11 @@ Demo 初始化运行目录时会写入 `.dsh-demo-root` 标记文件。初始化
 | `npm run offline` | 免费 MiniShop 完整链路验证（真实 SQLite + 真实 `eval`/`reader`/`orchestrator`） |
 | `npm run quick` | 预览 12 次执行的 MiniShop `quick` 计划；加 `-- --live` 运行 |
 | `npm run minimal` | 预览含 Canary 预筛的完整 `6/3/3` 计划；加 `-- --live` 运行 |
-| `npm run autonomous` | 预览外部 CLI L2 计划；加 `-- --live`（配置 `DSH_DEMO_PROPOSER_CMD`）运行 |
+| `npm run autonomous` | 预览外部 CLI 动态 Prompt 合成计划；加 `-- --live`（配置 `DSH_DEMO_PROPOSER_CMD`）运行 |
 | `npm run tbench:fetch` | 按需 sparse-checkout 固定版 Terminal-Bench `v4.1.0` 至 Host Vault（`0700`）并校验 SHA-256 |
 | `npm run tbench:doctor` | 检查 Docker、Harbor CLI/`uvx`、Vault 完整性与 API Key 策略；加 `-- --verify-oracle [--task <ID>]` 执行零费用 Oracle/NOP 自检 |
 | `npm run tbench:smoke` | 预览 Terminal-Bench Fresh-Episode `2/1/1` 计划；加 `-- --live` 与 API Key 或 `--base-url` 运行 |
-| `npm run tbench:autonomous` | 预览 Terminal-Bench 外部 CLI L2 计划；加 `-- --live`（配置 `DSH_DEMO_PROPOSER_CMD`）运行 |
+| `npm run tbench:autonomous` | 预览 Terminal-Bench 外部 CLI 动态 Prompt 合成计划；加 `-- --live`（配置 `DSH_DEMO_PROPOSER_CMD`）运行 |
 | `npm run report` | 展示 `Run ID`、分层判定（`search`/`validation`/`holdout`）、选择/跳过原因、模型来源、遥测完整度与相对报告路径 |
 | `npm run export -- --out <DIR>` | 导出 `reports/`、`archive/`（排除 `wt/`）及便携相对链接元数据（支持 `--mode`、`--run-id`、`--force`） |
 | `npm run reset` | 基于 `.dsh-demo-root` 标记安全清理已知 Demo 产物 |
