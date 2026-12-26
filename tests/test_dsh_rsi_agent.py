@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
+from unittest.mock import AsyncMock, create_autospec
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "integrations" / "harbor"))
 
 from dsh_rsi_agent import (
+    _REMOTE_CA_BUNDLE_PATH,
     PROTECTED_PATCH_IDS,
+    DshRsiHarborAgent,
     DshRsiHarnessOptions,
+    build_ca_env,
     load_candidate_patch_yaml,
+    resolve_host_ca_bundle,
     validate_and_merge_candidate_patch,
 )
+from harbor.environments.base import BaseEnvironment, ExecResult
 
 
 class TestDshRsiHarborAgent(unittest.TestCase):
@@ -97,6 +104,72 @@ class TestDshRsiHarborAgent(unittest.TestCase):
         opts = DshRsiHarnessOptions(max_steps=25, max_tree_steps=40, system_prompt_file="/tmp/s.md")
         self.assertEqual(opts.max_steps, 25)
         self.assertEqual(opts.max_tree_steps, 40)
+
+    def test_resolves_host_ca_bundle_and_builds_env_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ca_file = Path(tmp) / "ca.crt"
+            ca_file.write_text("FAKE CERT", encoding="utf-8")
+            missing = Path(tmp) / "missing.crt"
+
+            self.assertEqual(resolve_host_ca_bundle(str(ca_file), env={}), ca_file)
+            with self.assertRaises(ValueError):
+                resolve_host_ca_bundle(str(missing), env={})
+            self.assertEqual(
+                resolve_host_ca_bundle(None, env={"NODE_EXTRA_CA_CERTS": str(ca_file)}),
+                ca_file,
+            )
+            self.assertIsNone(resolve_host_ca_bundle(None, env={"NODE_EXTRA_CA_CERTS": str(missing)}))
+            self.assertIsNone(resolve_host_ca_bundle(None, env={}))
+
+        self.assertEqual(build_ca_env(None), {})
+        self.assertEqual(
+            build_ca_env(_REMOTE_CA_BUNDLE_PATH),
+            {
+                "NODE_EXTRA_CA_CERTS": _REMOTE_CA_BUNDLE_PATH,
+                "SSL_CERT_FILE": _REMOTE_CA_BUNDLE_PATH,
+                "CURL_CA_BUNDLE": _REMOTE_CA_BUNDLE_PATH,
+                "NPM_CONFIG_CAFILE": _REMOTE_CA_BUNDLE_PATH,
+            },
+        )
+
+    def test_uploads_host_ca_and_merges_env_with_caller_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ca_file = Path(tmp) / "ca.crt"
+            ca_file.write_text("FAKE CERT", encoding="utf-8")
+            agent = DshRsiHarborAgent(
+                logs_dir=Path(tmp) / "logs",
+                extra_ca_certs_file=str(ca_file),
+            )
+            env_mock = create_autospec(BaseEnvironment, instance=True)
+            env_mock.exec = AsyncMock(return_value=ExecResult(return_code=0, stdout="", stderr=""))
+            env_mock.upload_file = AsyncMock(return_value=None)
+
+            remote_path = asyncio.run(agent._ensure_host_ca_uploaded(env_mock))
+            self.assertEqual(remote_path, _REMOTE_CA_BUNDLE_PATH)
+            env_mock.upload_file.assert_awaited_once_with(ca_file, _REMOTE_CA_BUNDLE_PATH)
+            self.assertEqual(env_mock.exec.await_count, 2)
+            chmod_cmd = env_mock.exec.await_args_list[1].kwargs["command"]
+            self.assertIn("chmod 644", chmod_cmd)
+            self.assertIn(_REMOTE_CA_BUNDLE_PATH, chmod_cmd)
+
+            # Second call reuses already-uploaded CA path without re-uploading.
+            self.assertEqual(asyncio.run(agent._ensure_host_ca_uploaded(env_mock)), _REMOTE_CA_BUNDLE_PATH)
+            env_mock.upload_file.assert_awaited_once()
+
+            # _exec injects CA defaults while preserving caller overrides.
+            asyncio.run(
+                agent._exec(
+                    env_mock,
+                    "echo hi",
+                    env={"SSL_CERT_FILE": "/custom/override.crt", "FOO": "bar"},
+                )
+            )
+            exec_env = env_mock.exec.await_args_list[-1].kwargs["env"]
+            self.assertEqual(exec_env["NODE_EXTRA_CA_CERTS"], _REMOTE_CA_BUNDLE_PATH)
+            self.assertEqual(exec_env["CURL_CA_BUNDLE"], _REMOTE_CA_BUNDLE_PATH)
+            self.assertEqual(exec_env["NPM_CONFIG_CAFILE"], _REMOTE_CA_BUNDLE_PATH)
+            self.assertEqual(exec_env["SSL_CERT_FILE"], "/custom/override.crt")
+            self.assertEqual(exec_env["FOO"], "bar")
 
 
 if __name__ == "__main__":

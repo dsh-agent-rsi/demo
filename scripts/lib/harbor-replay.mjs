@@ -487,6 +487,36 @@ export function classifyHarborTrial({
     }
   }
 
+  const stepLimited = Boolean(runtimeSummary?.rootLimited || runtimeSummary?.treeLimited)
+  if (
+    excType === 'NonZeroAgentExitCodeError' &&
+    stepLimited &&
+    Boolean(resultJson?.agent_execution?.started_at) &&
+    (dshMetrics?.terminalReasonKind === 'blocked' || dshMetrics == null)
+  ) {
+    if (rewardValid && metric.ok) {
+      const passed = metric.value >= passThreshold
+      return {
+        failureCategory: passed ? 'none' : 'step_limit',
+        armStatus: 'step_limit',
+        evalStatus: passed ? 'pass' : 'fail',
+        primaryKey: metric.key,
+        primaryScore: metric.value,
+        reason: passed
+          ? `Hit ${runtimeSummary.limitScope || 'step'} limit, but verifier passed (${metric.key}=${metric.value}).`
+          : `Hit ${runtimeSummary.limitScope || 'step'} limit and verifier failed (${metric.key}=${metric.value}).`
+      }
+    }
+    return {
+      failureCategory: 'verifier_error',
+      armStatus: 'step_limit',
+      evalStatus: 'error',
+      primaryKey: null,
+      primaryScore: null,
+      reason: verifierOutput?.parseError || (!rewardValid ? 'Hit step limit and Harbor marked reward_valid=false.' : metric.error)
+    }
+  }
+
   if (exc !== null) {
     const agentExecRan = Boolean(resultJson?.agent_execution?.started_at)
     const agentSetupRan = Boolean(resultJson?.agent_setup?.started_at)
@@ -532,7 +562,6 @@ export function classifyHarborTrial({
   }
 
   const passed = metric.value >= passThreshold
-  const stepLimited = Boolean(runtimeSummary?.rootLimited || runtimeSummary?.treeLimited)
   if (stepLimited) {
     return {
       failureCategory: passed ? 'none' : 'step_limit',

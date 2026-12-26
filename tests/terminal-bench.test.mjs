@@ -223,6 +223,52 @@ test('classifyHarborTrial separates task_failed, verifier_error, environment_err
   assert.equal(stepCapFail.failureCategory, 'step_limit')
   assert.equal(stepCapFail.armStatus, 'step_limit')
   assert.equal(stepCapFail.evalStatus, 'fail')
+
+  // Real Harbor step-limit behavior: dsh exits 1 (reason.kind='blocked'), Harbor emits NonZeroAgentExitCodeError.
+  const stepCapExitFail = classifyHarborTrial({
+    resultJson: {
+      reward_valid: true,
+      agent_execution: { started_at: 't1', finished_at: 't2' },
+      exception_info: { exception_type: 'NonZeroAgentExitCodeError', exception_message: 'exit 1' }
+    },
+    verifierOutput: { source: 'reward.json', rewards: { reward: 0 }, parseError: null },
+    runtimeSummary: { rootLimited: true, treeLimited: false, limitScope: 'root' },
+    dshMetrics: { terminalReasonKind: 'blocked' }
+  })
+  assert.equal(stepCapExitFail.failureCategory, 'step_limit')
+  assert.equal(stepCapExitFail.armStatus, 'step_limit')
+  assert.equal(stepCapExitFail.evalStatus, 'fail')
+  assert.equal(stepCapExitFail.primaryScore, 0)
+
+  const stepCapExitPass = classifyHarborTrial({
+    resultJson: {
+      reward_valid: true,
+      agent_execution: { started_at: 't1', finished_at: 't2' },
+      exception_info: { exception_type: 'NonZeroAgentExitCodeError', exception_message: 'exit 1' }
+    },
+    verifierOutput: { source: 'reward.json', rewards: { reward: 1 }, parseError: null },
+    runtimeSummary: { rootLimited: true, treeLimited: false, limitScope: 'root' },
+    dshMetrics: { terminalReasonKind: 'blocked' }
+  })
+  assert.equal(stepCapExitPass.failureCategory, 'none')
+  assert.equal(stepCapExitPass.armStatus, 'step_limit')
+  assert.equal(stepCapExitPass.evalStatus, 'pass')
+  assert.equal(stepCapExitPass.primaryScore, 1)
+
+  // Non-step-limited crash with NonZeroAgentExitCodeError must remain evalStatus='error'.
+  const realCrash = classifyHarborTrial({
+    resultJson: {
+      reward_valid: true,
+      agent_execution: { started_at: 't1', finished_at: 't2' },
+      exception_info: { exception_type: 'NonZeroAgentExitCodeError', exception_message: 'segfault' }
+    },
+    verifierOutput: { source: 'reward.json', rewards: { reward: 0 }, parseError: null },
+    runtimeSummary: { rootLimited: false, treeLimited: false, limitScope: null },
+    dshMetrics: { terminalReasonKind: 'error' }
+  })
+  assert.equal(realCrash.failureCategory, 'environment_error')
+  assert.equal(realCrash.armStatus, 'error')
+  assert.equal(realCrash.evalStatus, 'error')
 })
 
 test('projectSearchInstructions isolates Search instructions from solution/, tests/, Validation, and Holdout', () => {

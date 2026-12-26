@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import uuid
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import ClassVar, override
 
@@ -32,11 +33,12 @@ from harbor.agents.installed.deepseek_harness import (
     DeepSeekHarness,
     DeepSeekHarnessOptions,
 )
-from harbor.environments.base import BaseEnvironment
+from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.models.agent.context import AgentContext
 
 _PLUGIN_SOURCE_PATH = Path(__file__).resolve().parent / "dsh_rsi_cordis_plugin.mjs"
 _RUNTIME_SUMMARY_FILENAME = "dsh-rsi-runtime.json"
+_REMOTE_CA_BUNDLE_PATH = "/installed-agent/host-ca-certificates.crt"
 _WIN_ABS_RE = re.compile(r"^[A-Za-z]:/")
 
 PatchEntry = dict[str, object]
@@ -79,6 +81,41 @@ class DshRsiHarnessOptions(DeepSeekHarnessOptions):
         ge=1,
         description="Optional combined root + local subagent step cap enforced via Cordis agent/pre-step.",
     )
+    extra_ca_certs_file: str | None = Field(
+        default=None,
+        description="Optional host CA certificate bundle path to upload into the container for proxy/enterprise TLS.",
+    )
+
+
+def resolve_host_ca_bundle(
+    explicit_path: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Resolve an optional host public CA bundle path for container TLS passthrough."""
+    if explicit_path is not None and explicit_path.strip():
+        candidate = Path(explicit_path.strip())
+        if not candidate.is_file():
+            raise ValueError(f"extra_ca_certs_file not found: {explicit_path}")
+        return candidate
+    source_env = env if env is not None else os.environ
+    raw = source_env.get("NODE_EXTRA_CA_CERTS", "").strip()
+    if raw:
+        candidate = Path(raw)
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def build_ca_env(remote_ca_path: str | None) -> dict[str, str]:
+    """Build TLS CA environment defaults pointing at an uploaded container CA bundle."""
+    if remote_ca_path is None:
+        return {}
+    return {
+        "NODE_EXTRA_CA_CERTS": remote_ca_path,
+        "SSL_CERT_FILE": remote_ca_path,
+        "CURL_CA_BUNDLE": remote_ca_path,
+        "NPM_CONFIG_CAFILE": remote_ca_path,
+    }
 
 
 def _rewrite_plugin_module_ref(raw_name: str, remote_files_dir: PurePosixPath | None) -> str:
@@ -167,6 +204,55 @@ class DshRsiHarborAgent(DeepSeekHarness):
 
     options_model: ClassVar[type[DeepSeekHarnessOptions] | None] = DshRsiHarnessOptions
     options: DshRsiHarnessOptions
+    _remote_ca_bundle_path: str | None = None
+
+    async def _ensure_host_ca_uploaded(self, environment: BaseEnvironment) -> str | None:
+        if self._remote_ca_bundle_path is not None:
+            return self._remote_ca_bundle_path
+        ca_path = resolve_host_ca_bundle(self.options.extra_ca_certs_file)
+        if ca_path is None:
+            return None
+        mkdir_res = await environment.exec(
+            command="[ -d /installed-agent ] || mkdir -p /installed-agent",
+            user="root",
+        )
+        if mkdir_res.return_code != 0:
+            raise RuntimeError(f"Failed to create /installed-agent for host CA bundle (rc={mkdir_res.return_code}).")
+        await environment.upload_file(ca_path, _REMOTE_CA_BUNDLE_PATH)
+        chmod_res = await environment.exec(
+            command=f"chmod 644 {shlex.quote(_REMOTE_CA_BUNDLE_PATH)}",
+            user="root",
+        )
+        if chmod_res.return_code != 0:
+            raise RuntimeError(f"Failed to chmod host CA bundle at {_REMOTE_CA_BUNDLE_PATH} (rc={chmod_res.return_code}).")
+        self._remote_ca_bundle_path = _REMOTE_CA_BUNDLE_PATH
+        return self._remote_ca_bundle_path
+
+    @override
+    async def setup(self, environment: BaseEnvironment) -> None:
+        await self._ensure_host_ca_uploaded(environment)
+        await super().setup(environment)
+
+    @override
+    async def _exec(
+        self,
+        environment: BaseEnvironment,
+        command: str,
+        user: str | int | None = None,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
+        timeout_sec: int | None = None,
+    ) -> ExecResult:
+        ca_env = build_ca_env(self._remote_ca_bundle_path)
+        merged_env = {**ca_env, **(env or {})} if ca_env else env
+        return await super()._exec(
+            environment,
+            command,
+            user=user,
+            env=merged_env,
+            cwd=cwd,
+            timeout_sec=timeout_sec,
+        )
 
     async def _upload_candidate_files(
         self,
@@ -221,6 +307,7 @@ class DshRsiHarborAgent(DeepSeekHarness):
                 f"No API key found for deepseek-harness (provider={connection.provider!r}). "
                 "Set the provider API key environment variable or pass --api-key-name."
             )
+        await self._ensure_host_ca_uploaded(environment)
 
         model_id = (
             connection.model_id
