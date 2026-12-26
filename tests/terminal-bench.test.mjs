@@ -626,8 +626,10 @@ writeFileSync(join(trialDir, 'result.json'), JSON.stringify({
       },
       {
         ...process.env,
+        DSH_DEMO_HOME: join(tmp, 'demo-home'),
         DSH_TBENCH_TASKS_DIR: tasksDir,
         DSH_TBENCH_HARBOR_BIN: stubBin,
+        DSH_TBENCH_QUIET: '1',
         DEEPSEEK_API_KEY: 'sk-secret-abcdef1234567890'
       }
     )

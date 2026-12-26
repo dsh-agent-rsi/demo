@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   HARBOR_INTEGRATION_DIR,
   TBENCH_MANIFEST_PATH,
+  ensureDemoRootMarker,
   isDirectRun,
   resolveRuntimeRoot,
   resolveTbenchCacheDir,
@@ -778,8 +779,10 @@ function runSingleHarborArm({
   const envBackend = env.DSH_TBENCH_ENV?.trim() || 'docker'
   const modelSpec = resolveModelSpec(armSpec, env)
   const disableCache = env.DSH_TBENCH_DISABLE_CACHE === '1' || env.DSH_TBENCH_DISABLE_CACHE === 'true'
-  const runtimeCacheDir = disableCache ? null : resolveTbenchCacheDir()
+  const effectiveHome = env.DSH_DEMO_HOME?.trim() ? resolve(env.DSH_DEMO_HOME.trim()) : null
+  const runtimeCacheDir = disableCache ? null : resolveTbenchCacheDir(effectiveHome)
   if (runtimeCacheDir) {
+    ensureDemoRootMarker(effectiveHome ?? resolveRuntimeRoot())
     mkdirSync(runtimeCacheDir, { recursive: true })
   }
   const quietProgress = env.DSH_TBENCH_QUIET === '1' || env.DSH_TBENCH_QUIET === 'true'
