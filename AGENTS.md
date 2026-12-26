@@ -58,11 +58,11 @@ using the four core `@dsh-agent-rsi/*` CLIs (`replay`, `eval`, `reader`, `orches
      ```
    - Terminal-Bench P0 Smoke mode (8 max Fresh-Episode arms, API key or `--base-url` ONLY — `--account` is refused):
      ```bash
-     DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-total-model-calls 120 --json
+     DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00 --json
      ```
    - Terminal-Bench Autonomous mode (L2 external CLI seeing only `<runDir>/public-search-tasks/`):
      ```bash
-     DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-total-model-calls 200 --json
+     DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00 --json
      ```
 
 5. **Export a portable copy before resetting (if you need to keep reports)**:

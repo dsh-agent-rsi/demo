@@ -7,6 +7,7 @@ import {
   TBENCH_MANIFEST_PATH,
   isDirectRun,
   resolveRuntimeRoot,
+  resolveTbenchCacheDir,
   resolveTbenchVaultDir
 } from './paths.mjs'
 import { spawnBin } from './proc.mjs'
@@ -136,10 +137,37 @@ export function resolveTaskIdFromSessionId(sessionId) {
   return id
 }
 
+const SEMVER_RE = /\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/
+const harborVersionCache = new Map()
+
+function extractSemverLine(text) {
+  const trimmed = String(text ?? '').trim()
+  if (!trimmed) return null
+  const match = trimmed.match(SEMVER_RE)
+  if (match) return match[0]
+  return trimmed.split(/\r?\n/)[0] || null
+}
+
+function probeHarborVersion(bin, prefixArgs, timeoutMs = 20000) {
+  const cacheKey = `${bin}::${prefixArgs.join(' ')}`
+  if (harborVersionCache.has(cacheKey)) return harborVersionCache.get(cacheKey)
+  const res = spawnBin(bin, [...prefixArgs, '--version'], { encoding: 'utf8', timeout: timeoutMs, windowsHide: true })
+  const version = (!res.error && res.status === 0)
+    ? extractSemverLine(res.stdout || res.stderr || '')
+    : null
+  harborVersionCache.set(cacheKey, version)
+  return version
+}
+
 export function resolveHarborInvocation(env = process.env) {
   const explicit = env.DSH_TBENCH_HARBOR_BIN?.trim()
   if (explicit) {
-    return { bin: explicit, prefixArgs: [], source: 'env:DSH_TBENCH_HARBOR_BIN' }
+    return {
+      bin: explicit,
+      prefixArgs: [],
+      source: 'env:DSH_TBENCH_HARBOR_BIN',
+      version: probeHarborVersion(explicit, [], 10000)
+    }
   }
   const direct = spawnBin('harbor', ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true })
   if (!direct.error && direct.status === 0) {
@@ -147,16 +175,17 @@ export function resolveHarborInvocation(env = process.env) {
       bin: 'harbor',
       prefixArgs: [],
       source: 'path:harbor',
-      version: (direct.stdout || direct.stderr || '').trim().split(/\r?\n/)[0] || null
+      version: extractSemverLine(direct.stdout || direct.stderr || '')
     }
   }
   const uvx = spawnBin('uvx', ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true })
   if (!uvx.error && uvx.status === 0) {
+    const prefixArgs = ['--from', 'harbor', 'harbor']
     return {
       bin: 'uvx',
-      prefixArgs: ['--from', 'harbor', 'harbor'],
+      prefixArgs,
       source: 'uvx:harbor',
-      version: null
+      version: probeHarborVersion('uvx', prefixArgs, 20000)
     }
   }
   return null
@@ -748,6 +777,12 @@ function runSingleHarborArm({
   const reasoningEffort = armSpec?.reasoningEffort || env.DSH_TBENCH_REASONING_EFFORT?.trim() || null
   const envBackend = env.DSH_TBENCH_ENV?.trim() || 'docker'
   const modelSpec = resolveModelSpec(armSpec, env)
+  const disableCache = env.DSH_TBENCH_DISABLE_CACHE === '1' || env.DSH_TBENCH_DISABLE_CACHE === 'true'
+  const runtimeCacheDir = disableCache ? null : resolveTbenchCacheDir()
+  if (runtimeCacheDir) {
+    mkdirSync(runtimeCacheDir, { recursive: true })
+  }
+  const quietProgress = env.DSH_TBENCH_QUIET === '1' || env.DSH_TBENCH_QUIET === 'true'
 
   const agentKwargs = [
     `version=${dshVersion}`,
@@ -756,6 +791,7 @@ function runSingleHarborArm({
     'approval_policy=never'
   ]
   if (skipInstall) agentKwargs.push('skip_install=true')
+  if (runtimeCacheDir) agentKwargs.push(`runtime_cache_dir=${runtimeCacheDir}`)
   if (maxTreeSteps != null) agentKwargs.push(`max_tree_steps=${maxTreeSteps}`)
   if (reasoningEffort) agentKwargs.push(`reasoning_effort=${reasoningEffort}`)
   if (baseUrl) agentKwargs.push(`base_url=${baseUrl}`)
@@ -803,6 +839,9 @@ function runSingleHarborArm({
     PYTHONPATH: pythonPathEntries.join(process.platform === 'win32' ? ';' : ':')
   }
 
+  if (!quietProgress) {
+    process.stderr.write(`[tbench] start task=${taskId} arm=${armName} model=${modelSpec} maxSteps=${maxSteps}\n`)
+  }
   const startedAt = Date.now()
   const procTimeoutMs = (agentTimeoutSec + verifierTimeoutSec + 600) * 1000
   const res = spawnBin(harborInv.bin, harborArgs, {
@@ -855,6 +894,13 @@ function runSingleHarborArm({
     ...rawClassification,
     reason: redactText(rawClassification.reason, runtimeSecrets)
   }
+  if (!quietProgress) {
+    process.stderr.write(
+      `[tbench] done  task=${taskId} arm=${armName} status=${classification.armStatus} ` +
+      `category=${classification.failureCategory} score=${classification.primaryScore ?? 'null'} ` +
+      `steps=${dshMetrics.steps} duration=${(durationMs / 1000).toFixed(1)}s\n`
+    )
+  }
 
   const armId = `tb41-arm-${randomUUID()}`
   const storeDir = request.store || resolve(resolveRuntimeRoot(), 'runs', 'tbench-store')
@@ -885,6 +931,7 @@ function runSingleHarborArm({
     modelSource: observedModelName ? 'observed' : 'inferred',
     verifierEnvironmentMode: resultJson?.verifier_environment_mode ?? taskMeta?.verifierEnvironmentMode ?? null,
     skipInstall,
+    runtimeCacheEnabled: Boolean(runtimeCacheDir),
     baseUrlConfigured: Boolean(baseUrl),
     effectiveLimits: {
       maxSteps,

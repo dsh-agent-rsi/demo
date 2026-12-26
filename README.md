@@ -101,11 +101,11 @@ npm run tbench:doctor -- --verify-oracle --task bun-sourcemap-leak
 npm run tbench:smoke -- --model deepseek-flash
 
 # 5. Live Terminal-Bench P0 smoke run (API key or --base-url trusted proxy ONLY; --account is refused)
-DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-total-model-calls 120
+DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00
 # Optional flags: --dsh-version 0.3.0-rc.4, --skip-install (pre-baked image), --base-url http://..., --api-key-name CUSTOM_KEY
 
 # 6. Live autonomous L2 prompt search on Terminal-Bench (Research Agent only sees public-search-tasks/)
-DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-total-model-calls 200
+DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00
 ```
 
 ### Terminal-Bench Architecture, Isolation & Provenance

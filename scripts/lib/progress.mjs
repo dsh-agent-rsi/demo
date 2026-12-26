@@ -85,10 +85,14 @@ export function renderSummaryMarkdown(summary, { baseDir = null } = {}) {
   }
   if (summary.models) {
     const m = summary.models
-    const alignStr = m.aligned === true ? 'aligned' : m.aligned === false ? 'MISMATCH' : 'unknown'
-    const recLabel = fmtModelLabel(m.record, m.recordSource)
     const evalLabel = fmtModelLabel(m.evaluate, m.evaluateSource)
-    lines.push(`- **Models**: record=\`${recLabel}\`, evaluate=\`${evalLabel}\` (${alignStr})`)
+    if (m.recordSource === 'not_applicable') {
+      lines.push(`- **Models**: evaluate=\`${evalLabel}\` (fresh_episode)`)
+    } else {
+      const alignStr = m.aligned === true ? 'aligned' : m.aligned === false ? 'MISMATCH' : 'unknown'
+      const recLabel = fmtModelLabel(m.record, m.recordSource)
+      lines.push(`- **Models**: record=\`${recLabel}\`, evaluate=\`${evalLabel}\` (${alignStr})`)
+    }
   }
   const headerCols = [
     'Candidate',
@@ -260,7 +264,9 @@ export function renderSummaryHtml(summary, { baseDir = null } = {}) {
     : ''
 
   const modelsHtml = summary.models
-    ? ` · Record: <code>${escapeHtml(fmtModelLabel(summary.models.record, summary.models.recordSource))}</code> · Eval: <code>${escapeHtml(fmtModelLabel(summary.models.evaluate, summary.models.evaluateSource))}</code>${summary.models.aligned === false ? ' <strong>(model mismatch)</strong>' : ''}`
+    ? (summary.models.recordSource === 'not_applicable'
+        ? ` · Eval: <code>${escapeHtml(fmtModelLabel(summary.models.evaluate, summary.models.evaluateSource))}</code> (fresh_episode)`
+        : ` · Record: <code>${escapeHtml(fmtModelLabel(summary.models.record, summary.models.recordSource))}</code> · Eval: <code>${escapeHtml(fmtModelLabel(summary.models.evaluate, summary.models.evaluateSource))}</code>${summary.models.aligned === false ? ' <strong>(model mismatch)</strong>' : ''}`)
     : ''
 
   const failureItems = Object.entries(summary.failureCategories ?? {})

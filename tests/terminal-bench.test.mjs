@@ -7,6 +7,7 @@ import test from 'node:test'
 import { evaluateTbenchArm } from '../evaluators/terminal-bench/tbench-reward.mjs'
 import { apply as applyCordisPlugin } from '../integrations/harbor/dsh_rsi_cordis_plugin.mjs'
 import { buildOptimizerPrompt } from '../proposers/external.mjs'
+import { extractObservedModels } from '../scripts/lib/campaign-builder.mjs'
 import {
   EXECUTION_MODE,
   classifyHarborTrial,
@@ -18,8 +19,10 @@ import {
   readHarborVerifierOutput,
   resolvePrimaryMetric
 } from '../scripts/lib/harbor-replay.mjs'
-import { DEMO_ROOT } from '../scripts/lib/paths.mjs'
-import { buildTbenchDryRunPlan, projectSearchInstructions } from '../scripts/lib/tbench-runner.mjs'
+import { DEMO_ROOT, ensureDemoRootMarker } from '../scripts/lib/paths.mjs'
+import { renderSummaryHtml, renderSummaryMarkdown } from '../scripts/lib/progress.mjs'
+import { buildTbenchDryRunPlan, formatTbenchDryRunText, projectSearchInstructions } from '../scripts/lib/tbench-runner.mjs'
+import { resetDemo } from '../scripts/reset.mjs'
 import { getTbenchPreset, inspectTbenchTasksDir } from '../scripts/tbench-fetch.mjs'
 import { runDoctor } from '../scripts/doctor.mjs'
 
@@ -732,5 +735,108 @@ test('tbench doctor honors --api-key-name and exits non-zero when Terminal-Bench
     assert.notEqual(exitCode, 0)
   } finally {
     rmSync(emptyDir, { recursive: true, force: true })
+  }
+})
+
+test('Fresh-Episode models omit record stage, reports render cleanly, dry-run warns on low reserve, harbor-replay passes runtime_cache_dir, and reset removes cache/', () => {
+  // 1) extractObservedModels for fresh_episode
+  const models = extractObservedModels({
+    recordList: [],
+    archiveDir: null,
+    requestedModel: 'deepseek-flash',
+    executionMode: 'fresh_episode'
+  })
+  assert.equal(models.record, null)
+  assert.equal(models.recordSource, 'not_applicable')
+  assert.equal(models.evaluate, 'deepseek-flash')
+  assert.equal(models.evaluateSource, 'inferred')
+  assert.equal(models.aligned, null)
+
+  const fakeSummary = {
+    mode: 'tbench-smoke',
+    dataset: 'terminal-bench',
+    datasetTag: 'v4.1.0',
+    datasetCommit: '4070d6cef56a7d20cb5dc98d5e10ada88a6b9440',
+    executionMode: 'fresh_episode',
+    environmentBackend: 'harbor-docker',
+    finishedAt: '2026-12-26T00:00:00.000Z',
+    stopReason: 'completed',
+    headline: 'Test summary',
+    splits: { search: 2, validation: 1, holdout: 1 },
+    outcome: { search: 'maintained', validation: null, holdout: null, overall: 'maintained' },
+    candidates: [],
+    models
+  }
+  const md = renderSummaryMarkdown(fakeSummary)
+  const html = renderSummaryHtml(fakeSummary)
+  assert.match(md, /evaluate=`deepseek-flash \(inferred\)` \(fresh_episode\)/)
+  assert.doesNotMatch(md, /record=/)
+  assert.match(html, /Eval: <code>deepseek-flash \(inferred\)<\/code> \(fresh_episode\)/)
+  assert.doesNotMatch(html, /Record:/)
+
+  // 2) Dry-run reserve & warning
+  const plan30 = buildTbenchDryRunPlan({ mode: 'tbench-smoke', presetName: 'smoke', opts: { model: 'deepseek-flash', maxSteps: 30, maxTotalModelCalls: 120 } })
+  assert.equal(plan30.firstCandidateMinCalls, 180)
+  const text30 = formatTbenchDryRunText({ ...plan30, previewOnly: true })
+  assert.match(text30, /WARNING.*120.*180/)
+  assert.match(text30, /--max-steps 30 --max-total-model-calls 240 --max-cost-usd 1\.00/)
+
+  const plan12 = buildTbenchDryRunPlan({ mode: 'tbench-smoke', presetName: 'smoke', opts: { model: 'deepseek-flash', maxSteps: 12, maxTotalModelCalls: 120 } })
+  assert.equal(plan12.firstCandidateMinCalls, 72)
+  assert.doesNotMatch(formatTbenchDryRunText(plan12), /WARNING/)
+
+  // 3) harbor-replay passes runtime_cache_dir unless DSH_TBENCH_DISABLE_CACHE=1 + resets cache/
+  const tmp = mkdtempSync(join(tmpdir(), 'dsh-tb-cache-'))
+  const prevHome = process.env.DSH_DEMO_HOME
+  process.env.DSH_DEMO_HOME = tmp
+  try {
+    ensureDemoRootMarker(tmp)
+    const tasksDir = createFakeTaskTree(tmp, ['bun-sourcemap-leak'])
+    const argsLog = join(tmp, 'args.json')
+    const stubBin = join(tmp, 'stub-harbor-cache.mjs')
+    writeFileSync(stubBin, `#!/usr/bin/env node
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+const args = process.argv.slice(2)
+if (args.includes('--version')) { console.log('0.31.0'); process.exit(0) }
+writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(args), 'utf8')
+const getFlag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null }
+const taskName = basename(getFlag('--path'))
+const trialDir = join(getFlag('--jobs-dir'), getFlag('--job-name'), taskName + '__c1')
+mkdirSync(join(trialDir, 'agent'), { recursive: true })
+mkdirSync(join(trialDir, 'verifier'), { recursive: true })
+writeFileSync(join(trialDir, 'verifier', 'reward.json'), JSON.stringify({ reward: 1 }), 'utf8')
+writeFileSync(join(trialDir, 'agent', 'dsh-events.jsonl'), JSON.stringify({ type: 'final', text: 'ok', reason: { kind: 'completed' } }) + '\\n', 'utf8')
+writeFileSync(join(trialDir, 'result.json'), JSON.stringify({ task_name: 'terminal-bench/' + taskName, reward_valid: true, verifier_result: { rewards: { reward: 1 } } }), 'utf8')
+`, 'utf8')
+    chmodSync(stubBin, 0o755)
+
+    const cmpOn = handleCompare(
+      { id: 'fresh:tb41:bun-sourcemap-leak', out: join(tmp, 'out1'), store: join(tmp, 'store'), variants: [{ name: 'baseline' }] },
+      { ...process.env, DSH_DEMO_HOME: tmp, DSH_TBENCH_TASKS_DIR: tasksDir, DSH_TBENCH_HARBOR_BIN: stubBin, DSH_TBENCH_QUIET: '1' }
+    )
+    const argsOn = JSON.parse(readFileSync(argsLog, 'utf8'))
+    assert.ok(argsOn.some(a => a.startsWith('runtime_cache_dir=') && a.includes(join('cache', 'dsh-runtime'))))
+    assert.equal(cmpOn.arms[0].provenance.runtimeCacheEnabled, true)
+    assert.equal(cmpOn.arms[0].provenance.harborVersion, '0.31.0')
+
+    const cmpOff = handleCompare(
+      { id: 'fresh:tb41:bun-sourcemap-leak', out: join(tmp, 'out2'), store: join(tmp, 'store'), variants: [{ name: 'baseline' }] },
+      { ...process.env, DSH_DEMO_HOME: tmp, DSH_TBENCH_TASKS_DIR: tasksDir, DSH_TBENCH_HARBOR_BIN: stubBin, DSH_TBENCH_DISABLE_CACHE: '1', DSH_TBENCH_QUIET: '1' }
+    )
+    const argsOff = JSON.parse(readFileSync(argsLog, 'utf8'))
+    assert.equal(argsOff.some(a => a.startsWith('runtime_cache_dir=')), false)
+    assert.equal(cmpOff.arms[0].provenance.runtimeCacheEnabled, false)
+
+    // Verify resetDemo cleans cache/ safely.
+    const cacheDir = join(tmp, 'cache')
+    assert.equal(existsSync(cacheDir), true)
+    const res = resetDemo({ rootDir: tmp })
+    assert.ok(res.removed.some(p => p.endsWith(join('cache')) || p.endsWith('/cache') || p.endsWith('\\cache')))
+    assert.equal(existsSync(cacheDir), false)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_DEMO_HOME
+    else process.env.DSH_DEMO_HOME = prevHome
+    rmSync(tmp, { recursive: true, force: true })
   }
 })

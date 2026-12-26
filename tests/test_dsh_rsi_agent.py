@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
-from unittest.mock import AsyncMock, create_autospec
+from unittest.mock import AsyncMock, create_autospec, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "integrations" / "harbor"))
 
@@ -17,10 +17,12 @@ from dsh_rsi_agent import (
     DshRsiHarborAgent,
     DshRsiHarnessOptions,
     build_ca_env,
+    build_runtime_cache_filename,
     load_candidate_patch_yaml,
     resolve_host_ca_bundle,
     validate_and_merge_candidate_patch,
 )
+from harbor.agents.installed.deepseek_harness import DeepSeekHarness
 from harbor.environments.base import BaseEnvironment, ExecResult
 
 
@@ -170,6 +172,90 @@ class TestDshRsiHarborAgent(unittest.TestCase):
             self.assertEqual(exec_env["NPM_CONFIG_CAFILE"], _REMOTE_CA_BUNDLE_PATH)
             self.assertEqual(exec_env["SSL_CERT_FILE"], "/custom/override.crt")
             self.assertEqual(exec_env["FOO"], "bar")
+
+    def test_runtime_cache_filename_sanitizes_and_skips_unpinned(self) -> None:
+        self.assertIsNone(build_runtime_cache_filename(None, "x86_64", "glibc"))
+        self.assertIsNone(build_runtime_cache_filename("", "x86_64", "glibc"))
+        self.assertIsNone(build_runtime_cache_filename("latest", "x86_64", "glibc"))
+        self.assertEqual(
+            build_runtime_cache_filename("0.3.0-rc.4", "x86_64", "glibc"),
+            "dsh-0.3.0-rc.4-x86_64-glibc.tar.gz",
+        )
+        self.assertEqual(
+            build_runtime_cache_filename("0.3.0/beta", "arm 64", "musl"),
+            "dsh-0.3.0_beta-arm_64-musl.tar.gz",
+        )
+
+    def test_install_uses_runtime_cache_hit_miss_and_corrupt_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            cache_dir.mkdir()
+            cache_file = cache_dir / "dsh-0.3.0-rc.4-x86_64-glibc.tar.gz"
+            env_mock = create_autospec(BaseEnvironment, instance=True)
+            env_mock.upload_file = AsyncMock(return_value=None)
+
+            # 1) Cache MISS: calls super().install(), packs tarball, downloads atomically.
+            async def fake_download(_remote: str, target: Path | str) -> None:
+                Path(target).write_bytes(b"tar-bytes")
+
+            env_mock.download_file = AsyncMock(side_effect=fake_download)
+            env_mock.exec = AsyncMock(return_value=ExecResult(return_code=0, stdout="x86_64 glibc\n", stderr=""))
+            agent_miss = DshRsiHarborAgent(
+                logs_dir=Path(tmp) / "logs-miss",
+                version="0.3.0-rc.4",
+                runtime_cache_dir=str(cache_dir),
+            )
+            with (
+                patch.object(DeepSeekHarness, "is_requested_version_installed", new=AsyncMock(return_value=False)),
+                patch.object(DeepSeekHarness, "install", new=AsyncMock(return_value=None)) as super_install,
+            ):
+                asyncio.run(agent_miss.install(env_mock))
+                super_install.assert_awaited_once()
+                self.assertEqual(cache_file.read_bytes(), b"tar-bytes")
+
+            # 2) Cache HIT: uploads tarball, extracts, verifies version, skips super().install().
+            env_hit = create_autospec(BaseEnvironment, instance=True)
+            env_hit.upload_file = AsyncMock(return_value=None)
+            env_hit.exec = AsyncMock(return_value=ExecResult(return_code=0, stdout="x86_64 glibc\n", stderr=""))
+            agent_hit = DshRsiHarborAgent(
+                logs_dir=Path(tmp) / "logs-hit",
+                version="0.3.0-rc.4",
+                runtime_cache_dir=str(cache_dir),
+            )
+            with (
+                patch.object(
+                    DeepSeekHarness,
+                    "is_requested_version_installed",
+                    new=AsyncMock(side_effect=[False, True]),
+                ),
+                patch.object(DeepSeekHarness, "install", new=AsyncMock(return_value=None)) as super_install_hit,
+            ):
+                asyncio.run(agent_hit.install(env_hit))
+                super_install_hit.assert_not_awaited()
+                env_hit.upload_file.assert_awaited_once_with(cache_file, "/tmp/dsh-runtime-cache.tar.gz")
+
+            # 3) Corrupted cache: cleans up ~/.local/node and falls back to super().install().
+            env_bad = create_autospec(BaseEnvironment, instance=True)
+            env_bad.upload_file = AsyncMock(return_value=None)
+            env_bad.download_file = AsyncMock(side_effect=fake_download)
+            env_bad.exec = AsyncMock(return_value=ExecResult(return_code=0, stdout="x86_64 glibc\n", stderr=""))
+            agent_bad = DshRsiHarborAgent(
+                logs_dir=Path(tmp) / "logs-bad",
+                version="0.3.0-rc.4",
+                runtime_cache_dir=str(cache_dir),
+            )
+            with (
+                patch.object(
+                    DeepSeekHarness,
+                    "is_requested_version_installed",
+                    new=AsyncMock(side_effect=[False, False]),
+                ),
+                patch.object(DeepSeekHarness, "install", new=AsyncMock(return_value=None)) as super_install_bad,
+            ):
+                asyncio.run(agent_bad.install(env_bad))
+                super_install_bad.assert_awaited_once()
+                rm_cmds = [c.kwargs["command"] for c in env_bad.exec.await_args_list]
+                self.assertTrue(any('rm -rf "$HOME/.local/node"' in cmd for cmd in rm_cmds))
 
 
 if __name__ == "__main__":

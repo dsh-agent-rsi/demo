@@ -14,6 +14,7 @@ export const KNOWN_RUNTIME_ITEMS = Object.freeze([
   'agent-workspace',
   'research-workspace',
   'vault',
+  'cache',
   'runs',
   'latest.json',
   'mock-branches',
@@ -84,6 +85,11 @@ export function resolveResearchWorkspaceDir() {
 export function resolveTbenchVaultDir(rootDir = null) {
   const base = rootDir ? resolve(rootDir) : resolveRuntimeRoot()
   return resolve(base, 'vault', 'benchmarks', 'terminal-bench-4.1')
+}
+
+export function resolveTbenchCacheDir(rootDir = null) {
+  const base = rootDir ? resolve(rootDir) : resolveRuntimeRoot()
+  return resolve(base, 'cache', 'dsh-runtime')
 }
 
 export const RUNTIME_ROOT = resolveRuntimeRoot()

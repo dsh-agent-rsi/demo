@@ -16,11 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fail-closed Terminal-Bench evaluator (`evaluators/terminal-bench/{evaluation.yaml,tbench-reward.mjs}`), baseline & L1 preset prompts (`harness/terminal-bench/`), campaigns (`campaigns/tbench-{smoke,autonomous}.yaml`), and runner (`scripts/lib/tbench-runner.mjs`).
   - CLI commands `npm run tbench:fetch`, `npm run tbench:doctor` (with zero-API-cost `--verify-oracle` NOP+Oracle Docker self-check), `npm run tbench:smoke`, and `npm run tbench:autonomous` (safe dry-run by default; `--account` refused in favor of API keys / `--api-key-name` / `--base-url` proxy).
   - Unit & stub-Harbor end-to-end test coverage in `tests/terminal-bench.test.mjs` and `tests/test_dsh_rsi_agent.py`.
+  - Host public CA bundle passthrough (`extra_ca_certs_file` / `NODE_EXTRA_CA_CERTS`) and pinned DSH runtime tarball caching (`runtime_cache_dir`, `.demo/cache/dsh-runtime/`, disable via `DSH_TBENCH_DISABLE_CACHE=1`) in `DshRsiHarborAgent`.
+  - Live per-arm `stderr` progress lines in `scripts/lib/harbor-replay.mjs` (suppress with `DSH_TBENCH_QUIET=1`), cached `uvx` / custom-bin Harbor semver probing, and `firstCandidateMinCalls` reserve warning in dry-run previews.
 
 ### Changed
 - `proposers/external.mjs` strips `DSH_TBENCH_*`, `DSH_DEMO_HOME`, `DSH_REPLAY_BIN`, `DSH_EVAL_BIN`, and `DSH_READER_BIN` from child environments and tailors optimizer prompt boundaries for `dataset: "terminal-bench"` (exposing only `<runDir>/public-search-tasks/`).
-- `scripts/lib/progress.mjs` renders explicit `fresh_episode` / `harbor-docker` badges, public benchmark contamination disclosures, and `Holdout Verification (Fresh Episode)` labels for Terminal-Bench runs.
+- `scripts/lib/progress.mjs` renders explicit `fresh_episode` / `harbor-docker` badges, public benchmark contamination disclosures, `Holdout Verification (Fresh Episode)` labels, and `evaluate=... (fresh_episode)` (omitting inapplicable `record`) for Terminal-Bench runs.
 - `scripts/lib/preflight-check.mjs` also flags Terminal-Bench verifier path references (`/logs/verifier`, `reward.json|txt`, `test_outputs.py`).
+- Updated Terminal-Bench live doc examples to use `--max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00` (`tbench:smoke`) and `--max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00` (`tbench:autonomous`).
+
+### Fixed
+- Fixed `classifyHarborTrial()` in `scripts/lib/harbor-replay.mjs` so clean Cordis `maxSteps` stops (`NonZeroAgentExitCodeError` + `stepLimited` + `terminalReasonKind === 'blocked'`) report `step_limit` with the verifier reward instead of `environment_error` / `error`.
+- Fixed `extractObservedModels()` for `executionMode: 'fresh_episode'` to emit `record: null` and `recordSource: 'not_applicable'` instead of inferring a non-existent record model.
+- Quoted `process.execPath` and script paths in `tests/terminal-bench.test.mjs` for Windows installs under `C:\Program Files\nodejs\`.
 
 ## [0.3.1] - 2026-12-24
 

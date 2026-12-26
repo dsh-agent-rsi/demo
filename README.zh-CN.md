@@ -101,11 +101,11 @@ npm run tbench:doctor -- --verify-oracle --task bun-sourcemap-leak
 npm run tbench:smoke -- --model deepseek-flash
 
 # 5. 运行真实 Terminal-Bench P0 smoke 实验（仅允许 API Key 或 --base-url 可信代理，拒绝 --account）
-DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-total-model-calls 120
+DEEPSEEK_API_KEY="sk-..." npm run tbench:smoke -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 240 --max-cost-usd 1.00
 # 可选参数：--dsh-version 0.3.0-rc.4、--skip-install（预烘焙镜像）、--base-url http://...、--api-key-name CUSTOM_KEY
 
 # 6. Terminal-Bench 外部 CLI L2 自主优化（Research Agent 仅能读取 public-search-tasks/）
-DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-total-model-calls 200
+DEEPSEEK_API_KEY="sk-..." DSH_DEMO_PROPOSER_CMD="<cmd>" npm run tbench:autonomous -- --live --model deepseek-flash --max-steps 30 --max-total-model-calls 450 --max-cost-usd 2.00
 ```
 
 ### Terminal-Bench 混合架构、隔离与披露

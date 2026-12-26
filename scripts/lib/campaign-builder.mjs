@@ -765,7 +765,8 @@ export function tallyProposerUsage(proposerUsagePath, model = null, rateOpts = {
   }
 }
 
-export function extractObservedModels({ recordList = [], archiveDir = null, requestedModel = null, requestedProvider = null, account = false } = {}) {
+export function extractObservedModels({ recordList = [], archiveDir = null, requestedModel = null, requestedProvider = null, account = false, executionMode = 'checkpoint_fork' } = {}) {
+  const isFreshEpisode = executionMode === 'fresh_episode'
   const recModels = new Set()
   let overrideApplied = null
   for (const r of recordList ?? []) {
@@ -811,18 +812,32 @@ export function extractObservedModels({ recordList = [], archiveDir = null, requ
     } catch { /* ignore */ }
   }
 
+  const variantFallback = evalVariantModels.size > 0 ? [...evalVariantModels].join(', ') : null
+  const fallbackEvalModel = variantFallback ?? requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null))
+  const evaluateObserved = evalModels.size > 0
+  const evalModel = evaluateObserved ? [...evalModels].join(', ') : fallbackEvalModel
+  const evaluateSource = evaluateObserved ? 'observed' : (evalModel ? 'inferred' : 'unknown')
+
+  if (isFreshEpisode) {
+    return {
+      record: null,
+      evaluate: evalModel,
+      recordSource: 'not_applicable',
+      evaluateSource,
+      recordObserved: false,
+      evaluateObserved,
+      aligned: null,
+      overrideApplied: null
+    }
+  }
+
   const fallbackRecordModel = overrideApplied === false
     ? (account ? 'deepseek-flash' : 'default (override unsupported)')
     : (requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null)))
-  const variantFallback = evalVariantModels.size > 0 ? [...evalVariantModels].join(', ') : null
-  const fallbackEvalModel = variantFallback ?? requestedModel ?? (account ? 'deepseek-flash' : (requestedProvider ? `${requestedProvider}/default` : null))
 
   const recordObserved = recModels.size > 0
-  const evaluateObserved = evalModels.size > 0
   const recordModel = recordObserved ? [...recModels].join(', ') : fallbackRecordModel
-  const evalModel = evaluateObserved ? [...evalModels].join(', ') : fallbackEvalModel
   const recordSource = recordObserved ? 'observed' : (recordModel ? 'inferred' : 'unknown')
-  const evaluateSource = evaluateObserved ? 'observed' : (evalModel ? 'inferred' : 'unknown')
 
   const aligned = (recordObserved && evaluateObserved)
     ? (recModels.size === 1 && evalModels.size === 1 && [...recModels][0] === [...evalModels][0])

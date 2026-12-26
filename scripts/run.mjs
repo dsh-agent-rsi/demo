@@ -1448,7 +1448,8 @@ async function runTerminalBench(mode, opts) {
     archiveDir,
     requestedModel: model,
     requestedProvider: opts.provider ?? null,
-    account: false
+    account: false,
+    executionMode: EXECUTION_MODE
   })
 
   const summary = summarizeRun({
@@ -1520,7 +1521,11 @@ function runReport(opts) {
   console.log(`  Headline   : ${summary.headline}`)
   console.log(`  Best       : ${summary.bestCandidateId ?? 'none'}`)
   if (summary.models) {
-    console.log(`  Models     : record=${fmtM(summary.models.record, summary.models.recordSource)} | eval=${fmtM(summary.models.evaluate, summary.models.evaluateSource)} (${summary.models.aligned === true ? 'aligned' : summary.models.aligned === false ? 'MISMATCH' : 'unknown'})`)
+    if (summary.models.recordSource === 'not_applicable') {
+      console.log(`  Models     : eval=${fmtM(summary.models.evaluate, summary.models.evaluateSource)} (fresh_episode)`)
+    } else {
+      console.log(`  Models     : record=${fmtM(summary.models.record, summary.models.recordSource)} | eval=${fmtM(summary.models.evaluate, summary.models.evaluateSource)} (${summary.models.aligned === true ? 'aligned' : summary.models.aligned === false ? 'MISMATCH' : 'unknown'})`)
+    }
   }
   if (summary.dataset !== 'terminal-bench') {
     console.log(`  DB Hash    : ${summary.dbIntegrity?.verified ? 'verified' : 'unknown'}`)

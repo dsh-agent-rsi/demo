@@ -67,6 +67,7 @@ export function buildTbenchDryRunPlan({ mode, presetName = 'smoke', opts = {} })
   const maxTaskExecutions = searchCompareMaxArms + validationCompareMaxArms + holdoutCompareMaxArms
   const minTaskExecutions = search.length * 2 * repeats
   const proposerCallsMax = isAutonomous ? maxRounds : 0
+  const firstCandidateMinCalls = (search.length + validation.length) * 2 * repeats * maxSteps
   const maxModelCallsUpperBound = maxTaskExecutions * maxSteps + proposerCallsMax
 
   const peakRates = resolveModelRates(model, {
@@ -141,6 +142,7 @@ export function buildTbenchDryRunPlan({ mode, presetName = 'smoke', opts = {} })
     minTaskExecutions,
     maxTaskExecutions,
     proposerCallsMax,
+    firstCandidateMinCalls,
     maxModelCallsUpperBound,
     estimatedCost,
     guards: {
@@ -174,7 +176,7 @@ export function formatTbenchDryRunText(plan) {
     `    Validation A/B       : ${plan.stages.validationCompareMaxArms}`,
     `    Holdout A/B compare  : ${plan.stages.holdoutCompareMaxArms}`,
     `    TOTAL (min .. max)   : ${plan.minTaskExecutions} .. ${plan.maxTaskExecutions}`,
-    `    Model calls ceiling  : <= ${plan.maxModelCallsUpperBound} (incl. ${plan.proposerCallsMax} proposer call(s))`
+    `    Model calls ceiling  : <= ${plan.maxModelCallsUpperBound} (incl. ${plan.proposerCallsMax} proposer call(s), min 1st-cand reserve: ${plan.firstCandidateMinCalls})`
   ]
   if (plan.estimatedCost.known) {
     lines.push(
@@ -190,15 +192,21 @@ export function formatTbenchDryRunText(plan) {
       `  Active guards          : maxTotalModelCalls=${plan.guards.maxTotalModelCalls ?? 'unset'}, maxCostUsd=${plan.guards.maxCostUsd ?? 'unset'}`
     )
   }
+  if (plan.guards.maxTotalModelCalls !== null && plan.guards.maxTotalModelCalls < plan.firstCandidateMinCalls) {
+    lines.push(
+      `  WARNING                : --max-total-model-calls ${plan.guards.maxTotalModelCalls} is below the 1st-candidate reserve (${plan.firstCandidateMinCalls}) and will stop before completing Search + Validation.`
+    )
+  }
   lines.push('', '  Notes:')
   for (const note of plan.notes) lines.push(`    - ${note}`)
   if (plan.previewOnly) {
+    const costHint = plan.mode === 'tbench-autonomous' ? '2.00' : '1.00'
     lines.push(
       '',
       '  Preview only (no paid model calls). Verify with oracle first, then pass --live + budget cap:',
       `    1. npm run tbench:fetch`,
       `    2. npm run tbench:doctor -- --verify-oracle`,
-      `    3. DEEPSEEK_API_KEY=... npm run ${scriptName} -- --live --model deepseek-flash --max-cost-usd 2.00`
+      `    3. DEEPSEEK_API_KEY=... npm run ${scriptName} -- --live --model deepseek-flash --max-steps ${plan.maxSteps} --max-total-model-calls ${plan.maxModelCallsUpperBound} --max-cost-usd ${costHint}`
     )
   }
   return lines.join('\n')

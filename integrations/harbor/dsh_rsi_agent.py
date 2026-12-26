@@ -85,6 +85,27 @@ class DshRsiHarnessOptions(DeepSeekHarnessOptions):
         default=None,
         description="Optional host CA certificate bundle path to upload into the container for proxy/enterprise TLS.",
     )
+    runtime_cache_dir: str | None = Field(
+        default=None,
+        description="Optional host directory to cache packed Node + @deepseek-ai/dsh tarballs across fresh containers.",
+    )
+
+
+_SAFE_CACHE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_REMOTE_CACHE_TARBALL = "/tmp/dsh-runtime-cache.tar.gz"
+_REMOTE_PACK_TARBALL = "/tmp/dsh-runtime-pack.tar.gz"
+
+
+def build_runtime_cache_filename(version: str | None, arch: str, libc: str) -> str | None:
+    """Build a deterministic cache tarball name for a pinned DSH version + platform."""
+    if version is None or not version.strip():
+        return None
+    safe_ver = _SAFE_CACHE_SEGMENT_RE.sub("_", version.strip())
+    safe_arch = _SAFE_CACHE_SEGMENT_RE.sub("_", arch.strip() or "unknown")
+    safe_libc = _SAFE_CACHE_SEGMENT_RE.sub("_", libc.strip() or "unknown")
+    if safe_ver.lower() == "latest":
+        return None
+    return f"dsh-{safe_ver}-{safe_arch}-{safe_libc}.tar.gz"
 
 
 def resolve_host_ca_bundle(
@@ -232,6 +253,104 @@ class DshRsiHarborAgent(DeepSeekHarness):
     async def setup(self, environment: BaseEnvironment) -> None:
         await self._ensure_host_ca_uploaded(environment)
         await super().setup(environment)
+
+    async def _probe_container_platform(self, environment: BaseEnvironment) -> tuple[str, str] | None:
+        cmd = (
+            'arch=$(uname -m 2>/dev/null || echo unknown); '
+            'if [ -f /etc/alpine-release ] || '
+            '{ command -v ldd >/dev/null 2>&1 && { ldd --version 2>&1 || true; } | grep -qi musl; }; '
+            'then libc=musl; else libc=glibc; fi; '
+            'printf "%s %s\\n" "$arch" "$libc"'
+        )
+        res = await self.exec_as_agent(environment, command=cmd)
+        parts = (res.stdout or "").strip().split()
+        if len(parts) != 2:
+            return None
+        return parts[0], parts[1]
+
+    async def _try_restore_runtime_cache(
+        self,
+        environment: BaseEnvironment,
+        cache_file: Path,
+    ) -> bool:
+        await environment.upload_file(cache_file, _REMOTE_CACHE_TARBALL)
+        await self.exec_as_root(
+            environment,
+            command=f"chmod 644 {shlex.quote(_REMOTE_CACHE_TARBALL)}",
+        )
+        extract_cmd = (
+            'set -e; '
+            'mkdir -p "$HOME/.local/node" && '
+            f'tar -xzf {shlex.quote(_REMOTE_CACHE_TARBALL)} -C "$HOME/.local/node" && '
+            f'rm -f {shlex.quote(_REMOTE_CACHE_TARBALL)}'
+        )
+        try:
+            await self.exec_as_agent(environment, command=extract_cmd)
+            if await self.is_requested_version_installed(environment):
+                self.logger.info("Restored cached DSH runtime from %s", cache_file)
+                return True
+        except (OSError, RuntimeError) as exc:
+            self.logger.warning("Cached DSH runtime restore failed (%s); falling back to clean install", exc)
+
+        await self.exec_as_agent(
+            environment,
+            command=f'rm -rf "$HOME/.local/node" {shlex.quote(_REMOTE_CACHE_TARBALL)}',
+        )
+        return False
+
+    async def _save_runtime_cache(
+        self,
+        environment: BaseEnvironment,
+        cache_file: Path,
+    ) -> None:
+        tmp_host_file = cache_file.with_name(f".{cache_file.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            pack_cmd = (
+                f"{_NODE_PATH_PREFIX}; "
+                'set -e; '
+                'dsh_bin=$(command -v dsh); '
+                'prefix_dir=$(cd "$(dirname "$dsh_bin")/.." && pwd); '
+                f'tar -czf {shlex.quote(_REMOTE_PACK_TARBALL)} -C "$prefix_dir" bin lib'
+            )
+            await self.exec_as_agent(environment, command=pack_cmd)
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            await environment.download_file(_REMOTE_PACK_TARBALL, tmp_host_file)
+            os.replace(tmp_host_file, cache_file)
+            self.logger.info("Saved DSH runtime cache to %s", cache_file)
+        except (OSError, RuntimeError) as exc:
+            self.logger.warning("Failed to save DSH runtime cache to %s: %s", cache_file, exc)
+            if tmp_host_file.exists():
+                tmp_host_file.unlink(missing_ok=True)
+        finally:
+            try:
+                await self.exec_as_agent(
+                    environment,
+                    command=f"rm -f {shlex.quote(_REMOTE_PACK_TARBALL)}",
+                )
+            except (OSError, RuntimeError) as cleanup_exc:
+                self.logger.debug("Best-effort cleanup of %s failed: %s", _REMOTE_PACK_TARBALL, cleanup_exc)
+
+    @override
+    async def install(self, environment: BaseEnvironment) -> None:
+        if await self.is_requested_version_installed(environment):
+            return
+        cache_dir_raw = (self.options.runtime_cache_dir or "").strip()
+        if not cache_dir_raw or not self._version:
+            await super().install(environment)
+            return
+
+        platform = await self._probe_container_platform(environment)
+        cache_filename = build_runtime_cache_filename(self._version, platform[0], platform[1]) if platform else None
+        if cache_filename is None:
+            await super().install(environment)
+            return
+
+        cache_file = Path(cache_dir_raw) / cache_filename
+        if cache_file.is_file() and await self._try_restore_runtime_cache(environment, cache_file):
+            return
+
+        await super().install(environment)
+        await self._save_runtime_cache(environment, cache_file)
 
     @override
     async def _exec(
