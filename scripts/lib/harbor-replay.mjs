@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   HARBOR_INTEGRATION_DIR,
@@ -795,10 +795,21 @@ function runSingleHarborArm({
   const modelSpec = resolveModelSpec(armSpec, env)
   const disableCache = env.DSH_TBENCH_DISABLE_CACHE === '1' || env.DSH_TBENCH_DISABLE_CACHE === 'true'
   const effectiveHome = env.DSH_DEMO_HOME?.trim() ? resolve(env.DSH_DEMO_HOME.trim()) : null
-  const runtimeCacheDir = disableCache ? null : resolveTbenchCacheDir(effectiveHome)
+  let runtimeCacheDir = disableCache ? null : resolveTbenchCacheDir(effectiveHome)
   if (runtimeCacheDir) {
-    ensureDemoRootMarker(effectiveHome ?? resolveRuntimeRoot())
-    mkdirSync(runtimeCacheDir, { recursive: true })
+    try {
+      ensureDemoRootMarker(effectiveHome ?? resolveRuntimeRoot())
+      mkdirSync(runtimeCacheDir, { recursive: true })
+      if (!statSync(runtimeCacheDir).isDirectory()) {
+        throw new Error(`Cache path is not a directory: ${runtimeCacheDir}`)
+      }
+    } catch (err) {
+      emitProgressLine(
+        `[tbench] warn  disabling DSH runtime cache (${runtimeCacheDir}): ${err.message}\n`,
+        env
+      )
+      runtimeCacheDir = null
+    }
   }
 
   const agentKwargs = [

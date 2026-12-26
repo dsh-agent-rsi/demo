@@ -868,6 +868,19 @@ writeFileSync(join(trialDir, 'result.json'), JSON.stringify({ task_name: 'termin
     const res = resetDemo({ rootDir: tmp })
     assert.ok(res.removed.some(p => p.endsWith(join('cache')) || p.endsWith('/cache') || p.endsWith('\\cache')))
     assert.equal(existsSync(cacheDir), false)
+
+    // Verify regular file occupying cache/dsh-runtime degrades gracefully instead of throwing EEXIST.
+    mkdirSync(cacheDir, { recursive: true })
+    writeFileSync(join(cacheDir, 'dsh-runtime'), 'blocker-file', 'utf8')
+    const progressLog = join(tmp, 'blocked-cache-progress.log')
+    const cmpBlocked = handleCompare(
+      { id: 'fresh:tb41:bun-sourcemap-leak', out: join(tmp, 'out3'), store: join(tmp, 'store'), variants: [{ name: 'baseline' }] },
+      { ...process.env, DSH_DEMO_HOME: tmp, DSH_TBENCH_TASKS_DIR: tasksDir, DSH_TBENCH_HARBOR_BIN: stubBin, DSH_TBENCH_PROGRESS_FILE: progressLog }
+    )
+    const argsBlocked = JSON.parse(readFileSync(argsLog, 'utf8'))
+    assert.equal(argsBlocked.some(a => a.startsWith('runtime_cache_dir=')), false)
+    assert.equal(cmpBlocked.arms[0].provenance.runtimeCacheEnabled, false)
+    assert.match(readFileSync(progressLog, 'utf8'), /\[tbench\] warn {2}disabling DSH runtime cache/)
   } finally {
     if (prevHome === undefined) delete process.env.DSH_DEMO_HOME
     else process.env.DSH_DEMO_HOME = prevHome
